@@ -27,6 +27,7 @@ import {
   type RigConfig,
 } from "./rigConfig";
 import { TireTracks } from "./tracks";
+import { mirrorHousingTexture } from "./textures";
 import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
 import type { CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
 import { buildYard, updateDockZone, type YardBuild } from "./yard";
@@ -81,30 +82,31 @@ export class Game {
     if (!canvas) throw new Error("Canvas saknas");
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.12;
 
-    this.cabCam = new THREE.PerspectiveCamera(80, 1, 0.08, 220);
+    this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 240);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 260);
-    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
-    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
+    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 180);
+    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 180);
     this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
 
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    this.leftRT = new THREE.WebGLRenderTarget(640, 400, rtOpts);
-    this.rightRT = new THREE.WebGLRenderTarget(640, 400, rtOpts);
+    this.leftRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
+    this.rightRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
     this.leftRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.rightRT.texture.colorSpace = THREE.SRGBColorSpace;
 
+    const housingTex = mirrorHousingTexture();
     this.leftMirrorMesh = this.makeMirrorQuad(this.leftRT.texture, true);
     this.rightMirrorMesh = this.makeMirrorQuad(this.rightRT.texture, true);
-    this.mirrorFrameL = this.makeMirrorFrame();
-    this.mirrorFrameR = this.makeMirrorFrame();
-    this.overlayScene.add(this.mirrorFrameL, this.leftMirrorMesh, this.mirrorFrameR, this.rightMirrorMesh);
+    this.mirrorFrameL = this.makeMirrorFrame(housingTex);
+    this.mirrorFrameR = this.makeMirrorFrame(housingTex);
+    this.overlayScene.add(this.leftMirrorMesh, this.mirrorFrameL, this.rightMirrorMesh, this.mirrorFrameR);
     this.overlayCam.position.z = 1;
 
     this.input = new Input(canvas);
@@ -136,12 +138,56 @@ export class Game {
   }
 
   private setupLights(): void {
-    this.scene.background = new THREE.Color(0x8ea4b5);
-    this.scene.fog = new THREE.Fog(0x8ea4b5, 55, 140);
-    const hemi = new THREE.HemisphereLight(0xe4eef6, 0x5a5348, 1.05);
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.7);
-    const fill = new THREE.DirectionalLight(0xb9cce0, 0.35);
-    fill.position.set(-20, 18, -12);
+    this.scene.background = new THREE.Color(0x9ab4c8);
+    this.scene.fog = new THREE.Fog(0x9ab4c8, 60, 150);
+
+    // Procedural daylight environment map for crisp metallic chrome, leather, and paint reflections
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    const skyCanvas = document.createElement("canvas");
+    skyCanvas.width = 512;
+    skyCanvas.height = 256;
+    const sctx = skyCanvas.getContext("2d");
+    if (sctx) {
+      const grad = sctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0.0, "#4c7aa8");
+      grad.addColorStop(0.36, "#9cc0dc");
+      grad.addColorStop(0.5, "#dce8f2");
+      grad.addColorStop(0.54, "#7d848a");
+      grad.addColorStop(1.0, "#383d42");
+      sctx.fillStyle = grad;
+      sctx.fillRect(0, 0, 512, 256);
+      // Warm sun glow in sky dome
+      const sunGlow = sctx.createRadialGradient(340, 74, 4, 340, 74, 62);
+      sunGlow.addColorStop(0, "rgba(255,250,235,0.95)");
+      sunGlow.addColorStop(0.35, "rgba(255,240,210,0.4)");
+      sunGlow.addColorStop(1, "rgba(255,240,210,0)");
+      sctx.fillStyle = sunGlow;
+      sctx.fillRect(270, 10, 140, 140);
+    }
+    const skyTex = new THREE.CanvasTexture(skyCanvas);
+    skyTex.colorSpace = THREE.SRGBColorSpace;
+    const envSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(20, 24, 16),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide }),
+    );
+    envScene.add(envSphere);
+    const envRT = pmrem.fromScene(envScene, 0.03);
+    this.scene.environment = envRT.texture;
+    this.scene.environmentIntensity = 0.82;
+    pmrem.dispose();
+
+    // Visible panoramic sky dome in main scene
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(185, 32, 18),
+      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false }),
+    );
+    this.scene.add(skyDome);
+
+    const hemi = new THREE.HemisphereLight(0xeef5fc, 0x5c554a, 1.15);
+    const sun = new THREE.DirectionalLight(0xfff4df, 1.85);
+    const fill = new THREE.DirectionalLight(0xbcd2e8, 0.45);
+    fill.position.set(-22, 18, -14);
     sun.position.set(28, 42, 16);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -162,10 +208,10 @@ export class Game {
     return mesh;
   }
 
-  private makeMirrorFrame(): THREE.Mesh {
+  private makeMirrorFrame(texture: THREE.Texture): THREE.Mesh {
     return new THREE.Mesh(
       new THREE.PlaneGeometry(1, 1),
-      new THREE.MeshBasicMaterial({ color: 0x1a1f26 }),
+      new THREE.MeshBasicMaterial({ map: texture, transparent: true, toneMapped: false }),
     );
   }
 
@@ -293,7 +339,9 @@ export class Game {
     if (this.yard) this.yard.group.visible = true;
     this.root.classList.remove("menu", "complete", "editor");
     this.root.classList.add("playing");
-    updateTruckVisual(this.truck, this.rig, 0, false);
+    this.truck.cabInterior.visible = true;
+    const initialDock = evaluateDock(this.rig, this.level.dock);
+    updateTruckVisual(this.truck, this.rig, 0, false, initialDock);
   }
 
   private openEditor(): void {
@@ -305,7 +353,7 @@ export class Game {
     this.editorGround.visible = true;
     this.marks.group.visible = true;
     this.tracks.group.visible = false;
-    this.rig = createRig(0, 1.5, 0, 0, this.rigConfig.rigType);
+    this.rig = createRig(0, 0, 0, 0, this.rigConfig.rigType);
     this.rebuildTruck();
     this.syncEditorUi();
     this.marks.rebuild(this.rigConfig);
@@ -341,7 +389,7 @@ export class Game {
     saveRigConfig(this.rigConfig);
     this.tracks.enabled = this.rigConfig.tireTracks;
     this.rebuildTruck();
-    this.rig = createRig(0, 1.5, 0, 0, this.rigConfig.rigType);
+    this.rig = createRig(0, 0, 0, 0, this.rigConfig.rigType);
     updateTruckVisual(this.truck, this.rig, 0, false);
     this.marks.rebuild(this.rigConfig);
     this.syncEditorUi();
@@ -375,14 +423,15 @@ export class Game {
 
   private buildEditorGround(): void {
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 28),
-      new THREE.MeshStandardMaterial({ color: 0x2c333c, roughness: 0.95 }),
+      new THREE.PlaneGeometry(40, 64),
+      new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.92 }),
     );
     ground.rotation.x = -Math.PI / 2;
+    ground.position.z = -4;
     ground.receiveShadow = true;
     this.editorGround.add(ground);
-    const grid = new THREE.GridHelper(28, 28, 0x6d7b88, 0x3d4650);
-    grid.position.y = 0.01;
+    const grid = new THREE.GridHelper(56, 56, 0x5c6d7e, 0x353f4a);
+    grid.position.set(0, 0.01, -4);
     this.editorGround.add(grid);
     this.editorGround.visible = false;
     this.marks.group.visible = false;
@@ -474,7 +523,7 @@ export class Game {
     }
 
     const braking = input.brake > 0.05 || input.handbrake;
-    updateTruckVisual(this.truck, this.rig, this.distance, braking);
+    updateTruckVisual(this.truck, this.rig, this.distance, braking, dock);
   }
 
   private completeLevel(): void {
@@ -519,9 +568,9 @@ export class Game {
     const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
     this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
 
-    // Centered in the cab. lookAt keeps a right-handed camera (det > 0) so the
-    // asphalt plane is not back-face culled. Interior X is mirrored for LHD.
-    const eyeF = TRACTOR.wheelbase - 0.5;
+    // Centered panoramic Scania cab perspective matching luxury cockpit framing.
+    // lookAt keeps a right-handed camera (det > 0); interior +X is driver-left.
+    const eyeF = TRACTOR.wheelbase - 0.49;
     const lateral = 0;
     const yaw = this.rig.heading + this.lookYaw;
     const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * lateral;
@@ -529,11 +578,11 @@ export class Game {
     this.cabCam.matrixAutoUpdate = true;
     this.cabCam.matrixWorldAutoUpdate = true;
     this.cabCam.up.set(0, 1, 0);
-    this.cabCam.position.set(cabX, 2.2, cabZ);
-    // Slight downward look so asphalt sits under yard objects, not washed into sky.
+    this.cabCam.position.set(cabX, 2.26, cabZ);
+    // Gentle downward tilt (~9.2°) frames full panoramic windshield above + full luxury cockpit below.
     this.cabCam.lookAt(
       cabX + Math.sin(yaw) * 14,
-      0.85,
+      -0.02,
       cabZ + Math.cos(yaw) * 14,
     );
 
@@ -557,20 +606,39 @@ export class Game {
     this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
 
     if (this.phase === "editor") {
-      const len = 8 + this.rigConfig.wheelbase + this.rigConfig.trailerAxleLength + this.rigConfig.trailerRearOverhang;
-      const aspect = (this.root.clientWidth || 1) / (this.root.clientHeight || 1);
-      const halfH = Math.max(5.4, len / (2 * aspect) + 2.4);
-      const halfW = halfH * aspect;
-      this.sideCam.left = -halfW;
-      this.sideCam.right = halfW;
+      const w = this.root.clientWidth || 1;
+      const h = this.root.clientHeight || 1;
+      const aspect = w / h;
+      const noseZ = TRACTOR.wheelbase + TRACTOR.frontOverhang;
+      const rearZ =
+        this.rigConfig.rigType === "dolly"
+          ? TRACTOR.hitchOffset -
+            this.rigConfig.drawbarLength -
+            this.rigConfig.dollyTrailerLength -
+            this.rigConfig.dollyTrailerOverhang
+          : TRACTOR.hitchOffset -
+            this.rigConfig.trailerAxleLength -
+            this.rigConfig.trailerRearOverhang;
+      const rigLen = Math.max(10, noseZ - rearZ);
+      const midZ = (rearZ + noseZ) * 0.5;
+
+      // Keep rig cleanly centered in the open canvas area beside the right-hand editor card (desktop)
+      // or above the bottom drawer (mobile), with pure perpendicular side-elevation alignment.
+      const panelFrac = w > 900 ? Math.min(0.36, 405 / w) : 0;
+      const halfW = Math.max(8.5, (rigLen + 3.4) / (2 * (1 - panelFrac)));
+      const halfH = Math.max(4.6, halfW / aspect);
+      const finalHalfW = halfH * aspect;
+
+      this.sideCam.left = -finalHalfW;
+      this.sideCam.right = finalHalfW;
       this.sideCam.top = halfH;
       this.sideCam.bottom = -halfH;
       this.sideCam.updateProjectionMatrix();
-      const rearZ = TRACTOR.hitchOffset - this.rigConfig.trailerAxleLength - this.rigConfig.trailerRearOverhang;
-      const noseZ = TRACTOR.wheelbase + TRACTOR.frontOverhang;
-      const midZ = (rearZ + noseZ) * 0.5;
-      this.sideCam.position.set(-18, 2.6, midZ);
-      this.sideCam.lookAt(0, 1.7, midZ + 5.2);
+
+      const zShift = panelFrac * finalHalfW;
+      const yBase = w > 900 ? 2.15 : 0.65;
+      this.sideCam.position.set(-22, yBase + 0.12, midZ + zShift);
+      this.sideCam.lookAt(0, yBase, midZ + zShift);
     }
   }
 
@@ -634,21 +702,22 @@ export class Game {
   }
 
   private layoutMirrors(w: number, h: number): void {
-    // Slightly smaller so slim A-pillars / side glass stay readable beside them.
-    const mirrorPx = Math.min(280, w * 0.22);
+    // Sleek compact side-view mirror housings tucked neatly along the outer window edges
+    // above the lower A-pillar grab handles so the entire cockpit stays crisp and unobstructed.
+    const mirrorPx = Math.min(220, w * 0.158);
     const mw = (mirrorPx / w) * 2;
-    const mh = Math.min(0.55, (mirrorPx * 0.68) / h * 2);
-    const y = w < 700 ? 0.06 : 0.02;
-    const leftX = -1 + mw * 0.5 + 0.04;
-    const rightX = 1 - mw * 0.5 - 0.04;
-    this.leftMirrorMesh.scale.set(-mw, mh, 1);
-    this.rightMirrorMesh.scale.set(-mw, mh, 1);
+    const mh = Math.min(0.44, ((mirrorPx * 0.65) / h) * 2);
+    const y = w < 700 ? 0.30 : 0.28;
+    const leftX = -1 + mw * 0.5 + 0.015;
+    const rightX = 1 - mw * 0.5 - 0.015;
+    this.leftMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
+    this.rightMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
     this.leftMirrorMesh.position.set(leftX, y, 0);
     this.rightMirrorMesh.position.set(rightX, y, 0);
-    this.mirrorFrameL.scale.set(mw + 0.03, mh + 0.04, 1);
-    this.mirrorFrameR.scale.set(mw + 0.03, mh + 0.04, 1);
-    this.mirrorFrameL.position.set(leftX, y, -0.01);
-    this.mirrorFrameR.position.set(rightX, y, -0.01);
+    this.mirrorFrameL.scale.set(mw, mh, 1);
+    this.mirrorFrameR.scale.set(mw, mh, 1);
+    this.mirrorFrameL.position.set(leftX, y, 0.01);
+    this.mirrorFrameR.position.set(rightX, y, 0.01);
   }
 
   private updateHud(): void {

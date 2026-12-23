@@ -8,6 +8,7 @@ import {
   trailerCenter,
   trailerLength,
   dollyCenter,
+  dollyTrailerFrontOverhang,
 } from "./physics";
 import type { CircleObs, Obb, Obstacle, RigState } from "./types";
 
@@ -36,7 +37,7 @@ export function dollyObb(state: RigState): Obb {
 export function trailerObb(state: RigState): Obb {
   const c = trailerCenter(state);
   if (state.rigType === "dolly") {
-    const len = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    const len = dollyTrailerFrontOverhang() + DOLLY.trailerLength + DOLLY.trailerRearOverhang;
     return {
       x: c.x,
       z: c.z,

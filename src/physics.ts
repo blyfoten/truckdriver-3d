@@ -45,6 +45,10 @@ export function trailerLength(): number {
   return TRAILER.kingpinToFront + TRAILER.kingpinToRear;
 }
 
+export function dollyTrailerFrontOverhang(): number {
+  return Math.min(1.15, DOLLY.drawbarLength * 0.48);
+}
+
 export function dollyTotalLength(): number {
   return DOLLY.drawbarLength + DOLLY.trailerLength + DOLLY.trailerRearOverhang;
 }
@@ -122,8 +126,9 @@ export function trailerCenter(state: RigState): { x: number; z: number } {
   if (state.rigType === "dolly") {
     const kingpin = dollyKingpinPosition(state);
     const f = headingForward(state.trailerHeading);
-    const len = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
-    const offset = len * 0.5;
+    const front = dollyTrailerFrontOverhang();
+    const rear = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    const offset = (rear - front) * 0.5;
     return { x: kingpin.x - f.x * offset, z: kingpin.z - f.z * offset };
   }
   const hitch = hitchPosition(state);

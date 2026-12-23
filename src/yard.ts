@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import { headingForward } from "./math";
-import { asphaltTexture, baySignTexture, concreteTexture, stripeTexture } from "./textures";
+import {
+  asphaltTexture,
+  baySignTexture,
+  concreteTexture,
+  containerTexture,
+  stripeTexture,
+  warehouseCladdingTexture,
+} from "./textures";
 import { createParkedTrailerMesh } from "./truckMesh";
 import type { DockStatus, LevelDef, Obstacle } from "./types";
 
@@ -41,9 +48,13 @@ export function buildYard(level: LevelDef): YardBuild {
     roughness: 0.88,
     metalness: 0.05,
   });
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x6d7380, roughness: 0.8 });
-  const warehouseMat = new THREE.MeshStandardMaterial({ color: 0xb7b1a6, roughness: 0.78 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a3038, roughness: 0.7 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x6c737f, roughness: 0.78, metalness: 0.08 });
+  const warehouseMat = new THREE.MeshStandardMaterial({
+    map: warehouseCladdingTexture(),
+    roughness: 0.65,
+    metalness: 0.2,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x242a32, roughness: 0.65, metalness: 0.15 });
   const stripe = new THREE.MeshStandardMaterial({ map: stripeTexture(), roughness: 0.55 });
   const yellow = new THREE.MeshStandardMaterial({ color: 0xd6ae2a, roughness: 0.5 });
 
@@ -281,7 +292,18 @@ function obstacleMesh(
     return group;
   }
   if (obstacle.visual === "container") {
-    group.add(meshBox(w, h, l, new THREE.MeshStandardMaterial({ color: obstacle.color ?? 0x3d6b4f, roughness: 0.7 }), 0, h * 0.5, 0));
+    const hex = `#${(obstacle.color ?? 0x3d6b4f).toString(16).padStart(6, "0")}`;
+    group.add(
+      meshBox(
+        w,
+        h,
+        l,
+        new THREE.MeshStandardMaterial({ map: containerTexture(hex), roughness: 0.58, metalness: 0.25 }),
+        0,
+        h * 0.5,
+        0,
+      ),
+    );
     return group;
   }
   if (obstacle.visual === "barrier") {

@@ -47,18 +47,20 @@ canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
 
 .hud-top {
   position: absolute;
-  top: 12px;
+  top: 10px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(760px, calc(100% - 24px));
+  width: min(740px, calc(100% - 24px));
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) auto minmax(0, 1.2fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.15fr) auto minmax(0, 1.25fr);
+  gap: 10px;
   align-items: center;
-  padding: 10px 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  backdrop-filter: blur(10px);
+  padding: 7px 12px;
+  background: rgba(12, 16, 22, 0.72);
+  border: 1px solid rgba(224, 198, 152, 0.25);
+  border-radius: 10px;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.32);
 }
 .hud-top > :first-child { min-width: 0; }
 .hud-top > .hud-actions { justify-self: end; }
@@ -102,14 +104,16 @@ canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
 
 button {
   border: 1px solid var(--line);
-  background: #1c2733;
+  border-radius: 6px;
+  background: rgba(28, 39, 51, 0.85);
   color: var(--text);
-  padding: 8px 10px;
+  padding: 6px 10px;
   font: inherit;
   cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
 }
 button.ghost { background: transparent; }
-button:hover { border-color: var(--amber); }
+button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
 
 .hud-drive {
   position: absolute;
@@ -118,11 +122,20 @@ button:hover { border-color: var(--amber); }
   transform: translateX(-50%);
   display: flex;
   gap: 16px;
-  padding: 8px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  padding: 6px 14px;
+  background: rgba(12, 16, 22, 0.74);
+  border: 1px solid rgba(224, 198, 152, 0.24);
+  border-radius: 10px;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
 }
-#app.cab .hud-drive { bottom: 18px; }
+#app.cab .hud-drive {
+  bottom: 24px;
+  padding: 5px 14px;
+  gap: 14px;
+  opacity: 0.92;
+}
+#app.cab .hud-drive strong { font-size: 17px; }
 
 .warn {
   position: absolute;
@@ -144,14 +157,21 @@ button:hover { border-color: var(--amber); }
   position: absolute;
   left: 0;
   right: 0;
-  top: 38%;
+  top: 20.5%;
   justify-content: space-between;
-  padding: 0 3.2%;
+  padding: 0 1.4%;
   pointer-events: none;
-  font-size: 11px;
-  letter-spacing: 0.08em;
+  font-size: 10px;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: rgba(255,255,255,0.7);
+  color: rgba(235, 242, 248, 0.86);
+}
+.mirrors-caption span {
+  background: rgba(12, 16, 22, 0.62);
+  border: 1px solid rgba(224, 198, 152, 0.22);
+  border-radius: 5px;
+  padding: 2px 7px;
+  backdrop-filter: blur(6px);
 }
 #app.cab.playing .mirrors-caption { display: flex; }
 
