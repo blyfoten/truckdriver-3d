@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { headingForward, headingRight } from "./math";
-import { trailerAxle, dollyAxlePosition } from "./physics";
+import { TRACTOR, trailerAxle, dollyAxlePosition } from "./physics";
 import type { RigState } from "./types";
 
 export class TireTracks {
@@ -34,12 +34,15 @@ export class TireTracks {
     if (this.count > 0 && dx * dx + dz * dz < 0.06) return;
     this.lastX = state.x;
     this.lastZ = state.z;
+    // Single rear drive axle at state origin + single front steer axle.
     this.dropPair(state.x, state.z, state.heading, 1.18);
-    const rear = {
-      x: state.x - headingForward(state.heading).x * 0.2,
-      z: state.z - headingForward(state.heading).z * 0.2,
-    };
-    this.dropPair(rear.x, rear.z, state.heading, 1.18);
+    const fwd = headingForward(state.heading);
+    this.dropPair(
+      state.x + fwd.x * TRACTOR.wheelbase,
+      state.z + fwd.z * TRACTOR.wheelbase,
+      state.heading,
+      1.18,
+    );
 
     if (state.rigType === "dolly") {
       const dollyAxle = dollyAxlePosition(state);
