@@ -1,0 +1,9 @@
+services:
+  truckdriver:
+    image: nginx:alpine
+    container_name: truckdriver
+    restart: unless-stopped
+    ports:
+      - "172.17.0.1:3120:80"
+    volumes:
+      - ./dist:/usr/share/nginx/html:ro

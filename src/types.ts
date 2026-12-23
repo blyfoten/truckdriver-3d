@@ -1,0 +1,116 @@
+export type Gear = "D" | "R";
+export type CameraMode = "cab" | "bird";
+export type GamePhase = "menu" | "playing" | "complete" | "editor";
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface Obb {
+  x: number;
+  z: number;
+  heading: number;
+  halfW: number;
+  halfL: number;
+}
+
+export interface CircleObs {
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export type ObstacleVisual =
+  | "wall"
+  | "barrier"
+  | "bollard"
+  | "trailer"
+  | "van"
+  | "container"
+  | "bumper"
+  | "fence"
+  | "crate";
+
+export interface ObbObstacle extends Obb {
+  kind: "obb";
+  height: number;
+  visual: ObstacleVisual;
+  color?: number;
+  label?: string;
+}
+
+export interface CircleObstacle extends CircleObs {
+  kind: "circle";
+  height: number;
+  visual: ObstacleVisual;
+  color?: number;
+}
+
+export type Obstacle = ObbObstacle | CircleObstacle;
+
+export interface DockDef {
+  x: number;
+  z: number;
+  heading: number;
+  bay: number;
+  width: number;
+}
+
+export interface SpawnDef {
+  x: number;
+  z: number;
+  heading: number;
+  trailerHeading: number;
+}
+
+export interface LevelDef {
+  id: number;
+  name: string;
+  blurb: string;
+  parTime: number;
+  spawn: SpawnDef;
+  dock: DockDef;
+  bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
+  warehouse: {
+    side: "north" | "east" | "south" | "west";
+    depth: number;
+    bays: number;
+    activeBay: number;
+  };
+  obstacles: Obstacle[];
+  guides: Array<{ x: number; z: number; heading: number; length: number; width: number }>;
+}
+
+export interface RigState {
+  x: number;
+  z: number;
+  heading: number;
+  trailerHeading: number;
+  steer: number;
+  speed: number;
+  gear: Gear;
+}
+
+export interface ScoreState {
+  time: number;
+  omtag: number;
+  collisions: number;
+  started: boolean;
+  lastMotion: "none" | "forward" | "reverse";
+}
+
+export interface BestRecord {
+  time: number;
+  omtag: number;
+  stars: number;
+}
+
+export interface DockStatus {
+  distance: number;
+  lateral: number;
+  angle: number;
+  aligned: number;
+  inside: boolean;
+  stopped: boolean;
+}

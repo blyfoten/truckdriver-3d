@@ -1,0 +1,279 @@
+import * as THREE from "three";
+import { TRACTOR, TRAILER } from "./physics";
+import { trailerSideTexture } from "./textures";
+import type { RigState } from "./types";
+
+export interface TruckVisual {
+  root: THREE.Group;
+  tractor: THREE.Group;
+  trailer: THREE.Group;
+  steerWheel: THREE.Object3D;
+  frontWheels: THREE.Object3D[];
+  rollingWheels: THREE.Object3D[];
+  leftMirrorAnchor: THREE.Object3D;
+  rightMirrorAnchor: THREE.Object3D;
+  cabInterior: THREE.Group;
+  reverseLights: THREE.Mesh[];
+  brakeLights: THREE.Mesh[];
+}
+
+function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.62,
+    metalness: 0.18,
+    ...extras,
+  });
+}
+
+function box(
+  w: number,
+  h: number,
+  d: number,
+  material: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  cast = true,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = cast;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function wheel(radius: number, width: number): THREE.Group {
+  const group = new THREE.Group();
+  const tire = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius, width, 16),
+    mat(0x1a1c1e, { roughness: 0.9, metalness: 0.05 }),
+  );
+  tire.rotation.z = Math.PI / 2;
+  tire.castShadow = true;
+  const rim = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, width + 0.02, 12),
+    mat(0xb8bec6, { metalness: 0.7, roughness: 0.35 }),
+  );
+  rim.rotation.z = Math.PI / 2;
+  group.add(tire, rim);
+  return group;
+}
+
+export function createTruckVisual(): TruckVisual {
+  const root = new THREE.Group();
+  const tractor = new THREE.Group();
+  const trailer = new THREE.Group();
+  const cabInterior = new THREE.Group();
+  root.add(tractor, trailer);
+
+  const cabPaint = mat(0x1b4f7a, { metalness: 0.35, roughness: 0.42 });
+  const dark = mat(0x1c2128, { roughness: 0.7 });
+  const chassis = mat(0x2a2e33, { metalness: 0.4, roughness: 0.55 });
+  const glass = new THREE.MeshStandardMaterial({
+    color: 0x9ec4dc,
+    transparent: true,
+    opacity: 0.12,
+    roughness: 0.08,
+    metalness: 0.2,
+  });
+  const chrome = mat(0xc5ccd3, { metalness: 0.85, roughness: 0.25 });
+  const rubber = mat(0x222426, { roughness: 0.95 });
+
+  const bodyLen = TRACTOR.rearOverhang + TRACTOR.wheelbase + TRACTOR.frontOverhang;
+  const bodyCenterZ = bodyLen * 0.5 - TRACTOR.rearOverhang;
+
+  tractor.add(box(2.35, 0.28, bodyLen - 0.2, chassis, 0, 0.62, bodyCenterZ));
+  tractor.add(box(2.48, 0.55, 1.7, dark, 0, 0.95, -0.15));
+
+  const cabZ = TRACTOR.wheelbase - 0.15;
+  tractor.add(box(2.46, 0.72, 2.2, cabPaint, 0, 1.42, cabZ));
+  tractor.add(box(2.5, 0.16, 2.24, cabPaint, 0, 2.96, cabZ));
+  tractor.add(box(0.1, 1.5, 2.15, cabPaint, -1.2, 2.2, cabZ));
+  tractor.add(box(0.1, 1.5, 2.15, cabPaint, 1.2, 2.2, cabZ));
+  tractor.add(box(2.42, 1.5, 0.1, cabPaint, 0, 2.2, cabZ - 1.08));
+  tractor.add(box(2.42, 0.42, 0.1, cabPaint, 0, 1.55, cabZ + 1.08));
+  tractor.add(box(2.16, 0.92, 0.05, glass, 0, 2.22, cabZ + 1.12, false));
+  tractor.add(box(0.05, 0.78, 1.2, glass, -1.26, 2.2, cabZ + 0.12, false));
+  tractor.add(box(0.05, 0.78, 1.2, glass, 1.26, 2.2, cabZ + 0.12, false));
+  tractor.add(box(0.55, 0.22, 0.08, chrome, -0.72, 1.18, cabZ + 1.16, false));
+  tractor.add(box(0.55, 0.22, 0.08, chrome, 0.72, 1.18, cabZ + 1.16, false));
+  tractor.add(box(0.38, 0.16, 0.1, mat(0xf2e6b0, { emissive: 0x665522, emissiveIntensity: 0.4 }), -0.85, 1.42, cabZ + 1.16, false));
+  tractor.add(box(0.38, 0.16, 0.1, mat(0xf2e6b0, { emissive: 0x665522, emissiveIntensity: 0.4 }), 0.85, 1.42, cabZ + 1.16, false));
+  tractor.add(box(0.18, 1.4, 0.18, dark, -1.05, 2.0, cabZ - 1.05));
+  tractor.add(box(0.55, 0.18, 0.7, dark, 0, 1.15, TRACTOR.hitchOffset));
+  tractor.add(box(0.12, 1.6, 0.12, chrome, 1.05, 2.15, cabZ - 0.95));
+
+  const leftArm = box(0.7, 0.06, 0.06, dark, -1.58, 2.38, cabZ + 0.92);
+  const rightArm = box(0.7, 0.06, 0.06, dark, 1.58, 2.38, cabZ + 0.92);
+  tractor.add(leftArm, rightArm);
+  tractor.add(box(0.08, 0.48, 0.32, dark, -1.95, 2.28, cabZ + 0.92));
+  tractor.add(box(0.08, 0.48, 0.32, dark, 1.95, 2.28, cabZ + 0.92));
+
+  const leftMirrorAnchor = new THREE.Object3D();
+  leftMirrorAnchor.position.set(-2.02, 2.28, cabZ + 0.92);
+  const rightMirrorAnchor = new THREE.Object3D();
+  rightMirrorAnchor.position.set(2.02, 2.28, cabZ + 0.92);
+  tractor.add(leftMirrorAnchor, rightMirrorAnchor);
+
+  cabInterior.add(box(2.15, 0.08, 1.55, mat(0x2c3138), 0, 1.58, cabZ - 0.05, false));
+  cabInterior.add(box(2.15, 0.48, 0.38, mat(0x252a31), 0, 1.78, cabZ + 0.78, false));
+  cabInterior.add(box(0.09, 1.25, 0.09, dark, -1.12, 2.22, cabZ + 1.05, false));
+  cabInterior.add(box(0.09, 1.25, 0.09, dark, 1.12, 2.22, cabZ + 1.05, false));
+  cabInterior.add(box(2.2, 0.06, 1.7, mat(0x30363e), 0, 2.9, cabZ, false));
+
+  const steerWheel = new THREE.Group();
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 8, 20), mat(0x1a1a1a, { roughness: 0.5 }));
+  const spoke = box(0.04, 0.02, 0.4, mat(0x333333), 0, 0, 0, false);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 10), chrome);
+  hub.rotation.x = Math.PI / 2;
+  steerWheel.add(rim, spoke, hub);
+  steerWheel.position.set(-0.42, 1.98, cabZ + 0.52);
+  steerWheel.rotation.x = -0.55;
+  cabInterior.add(steerWheel);
+  tractor.add(cabInterior);
+
+  const frontWheels: THREE.Object3D[] = [];
+  const rollingWheels: THREE.Object3D[] = [];
+  const fl = wheel(0.52, 0.32);
+  const fr = wheel(0.52, 0.32);
+  fl.position.set(-1.12, 0.52, TRACTOR.wheelbase);
+  fr.position.set(1.12, 0.52, TRACTOR.wheelbase);
+  tractor.add(fl, fr);
+  frontWheels.push(fl, fr);
+  rollingWheels.push(fl, fr);
+
+  for (const z of [0.15, -0.55]) {
+    const rl = wheel(0.52, 0.38);
+    const rr = wheel(0.52, 0.38);
+    rl.position.set(-1.1, 0.52, z);
+    rr.position.set(1.1, 0.52, z);
+    tractor.add(rl, rr);
+    rollingWheels.push(rl, rr);
+  }
+
+  const trailerPaint = new THREE.MeshStandardMaterial({
+    map: trailerSideTexture("#d5dbe1"),
+    roughness: 0.55,
+    metalness: 0.12,
+  });
+  const trailerDark = mat(0x3a424c);
+  const trailerLen = TRAILER.kingpinToFront + TRAILER.kingpinToRear;
+  const trailerCenterZ = -(TRAILER.kingpinToRear - TRAILER.kingpinToFront) * 0.5;
+
+  const trailerH = TRACTOR.hitchOffset < -0.05 ? 2.55 : 3.55;
+  trailer.add(box(2.5, trailerH, trailerLen, trailerPaint, 0, 0.7 + trailerH * 0.5, trailerCenterZ));
+  trailer.add(box(2.52, 0.18, trailerLen, trailerDark, 0, 0.62, trailerCenterZ));
+  trailer.add(box(2.3, 0.12, 0.12, chrome, 0, 0.48, -TRAILER.kingpinToRear + 0.2));
+  trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), -0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
+  trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), 0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
+
+  const reverseLights: THREE.Mesh[] = [];
+  const brakeLights: THREE.Mesh[] = [];
+  const revL = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), -0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+  const revR = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), 0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+  const brL = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), -0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+  const brR = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), 0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+  trailer.add(revL, revR, brL, brR);
+  reverseLights.push(revL, revR);
+  brakeLights.push(brL, brR);
+
+  const legZ = -Math.min(1.6, TRAILER.kingpinToAxle * 0.28);
+  trailer.add(box(0.12, 0.7, 0.12, rubber, -0.7, 0.4, legZ));
+  trailer.add(box(0.12, 0.7, 0.12, rubber, 0.7, 0.4, legZ));
+
+  if (TRACTOR.hitchOffset < -0.05) {
+    const drawbarLen = Math.abs(TRACTOR.hitchOffset) + 0.55;
+    tractor.add(box(0.22, 0.16, drawbarLen, chrome, 0, 0.78, TRACTOR.hitchOffset * 0.45));
+    tractor.add(box(0.36, 0.22, 0.36, dark, 0, 0.82, TRACTOR.hitchOffset));
+    trailer.add(box(0.18, 0.14, 1.1, chrome, 0, 0.78, 0.35));
+  }
+
+  const axleCount = TRAILER.kingpinToAxle > 6.5 ? 3 : TRAILER.kingpinToAxle > 4.2 ? 2 : 1;
+  for (let i = 0; i < axleCount; i++) {
+    const z = -TRAILER.kingpinToAxle + i * 1.25;
+    const rl = wheel(0.5, 0.34);
+    const rr = wheel(0.5, 0.34);
+    rl.position.set(-1.12, 0.5, z);
+    rr.position.set(1.12, 0.5, z);
+    trailer.add(rl, rr);
+    rollingWheels.push(rl, rr);
+  }
+
+  return {
+    root,
+    tractor,
+    trailer,
+    steerWheel,
+    frontWheels,
+    rollingWheels,
+    leftMirrorAnchor,
+    rightMirrorAnchor,
+    cabInterior,
+    reverseLights,
+    brakeLights,
+  };
+}
+
+export function updateTruckVisual(visual: TruckVisual, state: RigState, distance: number, braking: boolean): void {
+  visual.tractor.position.set(state.x, 0, state.z);
+  visual.tractor.rotation.y = state.heading;
+
+  const hitchX = state.x + Math.sin(state.heading) * TRACTOR.hitchOffset;
+  const hitchZ = state.z + Math.cos(state.heading) * TRACTOR.hitchOffset;
+  visual.trailer.position.set(hitchX, 0, hitchZ);
+  visual.trailer.rotation.y = state.trailerHeading;
+
+  visual.steerWheel.rotation.z = -state.steer * 7.5;
+  for (const w of visual.frontWheels) {
+    w.rotation.y = state.steer;
+  }
+  const spin = distance / 0.52;
+  for (const w of visual.rollingWheels) {
+    w.children[0].rotation.x = spin;
+    w.children[1].rotation.x = spin;
+  }
+
+  const reversing = state.gear === "R" && Math.abs(state.speed) > 0.05;
+  for (const light of visual.reverseLights) {
+    const material = light.material as THREE.MeshStandardMaterial;
+    material.emissiveIntensity = reversing ? 1.4 : 0.15;
+  }
+  for (const light of visual.brakeLights) {
+    const material = light.material as THREE.MeshStandardMaterial;
+    material.emissiveIntensity = braking ? 1.6 : 0.25;
+  }
+}
+
+export function disposeTruckVisual(visual: TruckVisual): void {
+  visual.root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      const material = obj.material;
+      if (Array.isArray(material)) material.forEach((item) => item.dispose());
+      else material.dispose();
+    }
+  });
+}
+
+export function createParkedTrailerMesh(color: number): THREE.Group {
+  const group = new THREE.Group();
+  const hex = `#${color.toString(16).padStart(6, "0")}`;
+  const body = new THREE.MeshStandardMaterial({
+    map: trailerSideTexture(hex),
+    roughness: 0.6,
+    metalness: 0.1,
+  });
+  group.add(box(2.5, 3.5, 13.3, body, 0, 2.3, 0));
+  group.add(box(2.52, 0.2, 13.3, mat(0x333940), 0, 0.6, 0));
+  for (const z of [-4.2, -5.5]) {
+    const rl = wheel(0.5, 0.32);
+    const rr = wheel(0.5, 0.32);
+    rl.position.set(-1.12, 0.5, z);
+    rr.position.set(1.12, 0.5, z);
+    group.add(rl, rr);
+  }
+  group.add(box(0.12, 0.75, 0.12, mat(0x222426), -0.7, 0.4, 4.6));
+  group.add(box(0.12, 0.75, 0.12, mat(0x222426), 0.7, 0.4, 4.6));
+  return group;
+}

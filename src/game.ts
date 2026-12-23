@@ -1,0 +1,751 @@
+import * as THREE from "three";
+import { GameAudio } from "./audio";
+import { rigCollides } from "./collision";
+import { evaluateDock, scoreStars } from "./docking";
+import { Input } from "./input";
+import { LEVELS, getLevel } from "./levels";
+import { clamp, damp, formatTime, starsLabel } from "./math";
+import {
+  JACKKNIFE_LIMIT,
+  JACKKNIFE_WARN,
+  TRACTOR,
+  articulation,
+  createRig,
+  gearLabel,
+  integrateRig,
+  trailerCenter,
+  tractorCenter,
+} from "./physics";
+import { loadBest, loadMute, saveBest, saveMute } from "./storage";
+import { EditorMarks } from "./editorMarks";
+import {
+  PRESETS,
+  RIG_LIMITS,
+  applyRigConfig,
+  loadRigConfig,
+  saveRigConfig,
+  type RigConfig,
+} from "./rigConfig";
+import { TireTracks } from "./tracks";
+import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
+import type { CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
+import { buildYard, updateDockZone, type YardBuild } from "./yard";
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly cabCam: THREE.PerspectiveCamera;
+  private readonly birdCam: THREE.PerspectiveCamera;
+  private readonly leftMirrorCam: THREE.PerspectiveCamera;
+  private readonly rightMirrorCam: THREE.PerspectiveCamera;
+  private readonly sideCam: THREE.OrthographicCamera;
+  private readonly leftRT: THREE.WebGLRenderTarget;
+  private readonly rightRT: THREE.WebGLRenderTarget;
+  private readonly overlayScene = new THREE.Scene();
+  private readonly overlayCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 10);
+  private readonly input: Input;
+  private readonly audio = new GameAudio();
+  private lastFrame = performance.now();
+  private readonly hud: HTMLElement;
+  private truck: TruckVisual;
+  private yard: YardBuild | null = null;
+  private level: LevelDef = LEVELS[0];
+  private rig: RigState = createRig(0, 0, 0, 0);
+  private prevRig: RigState = createRig(0, 0, 0, 0);
+  private score: ScoreState = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
+  private phase: GamePhase = "menu";
+  private cameraMode: CameraMode = "cab";
+  private lookYaw = 0;
+  private holdDock = 0;
+  private collisionFlash = 0;
+  private collisionCool = 0;
+  private distance = 0;
+  private muted = loadMute();
+  private rigConfig: RigConfig = loadRigConfig();
+  private editorReturn: "menu" | "playing" = "menu";
+  private readonly tracks = new TireTracks();
+  private readonly marks = new EditorMarks();
+  private readonly editorGround = new THREE.Group();
+  private leftMirrorMesh: THREE.Mesh;
+  private rightMirrorMesh: THREE.Mesh;
+  private mirrorFrameL: THREE.Mesh;
+  private mirrorFrameR: THREE.Mesh;
+
+  private readonly root: HTMLElement;
+
+  constructor(root: HTMLElement) {
+    this.root = root;
+    this.root.innerHTML = shellHtml();
+    const canvas = this.root.querySelector("canvas");
+    this.hud = this.root.querySelector("#hud") as HTMLElement;
+    if (!canvas) throw new Error("Canvas saknas");
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.18;
+
+    this.cabCam = new THREE.PerspectiveCamera(70, 1, 0.08, 220);
+    this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 260);
+    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
+    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
+    this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
+
+    const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    this.leftRT = new THREE.WebGLRenderTarget(640, 400, rtOpts);
+    this.rightRT = new THREE.WebGLRenderTarget(640, 400, rtOpts);
+    this.leftRT.texture.colorSpace = THREE.SRGBColorSpace;
+    this.rightRT.texture.colorSpace = THREE.SRGBColorSpace;
+
+    this.leftMirrorMesh = this.makeMirrorQuad(this.leftRT.texture, true);
+    this.rightMirrorMesh = this.makeMirrorQuad(this.rightRT.texture, true);
+    this.mirrorFrameL = this.makeMirrorFrame();
+    this.mirrorFrameR = this.makeMirrorFrame();
+    this.overlayScene.add(this.mirrorFrameL, this.leftMirrorMesh, this.mirrorFrameR, this.rightMirrorMesh);
+    this.overlayCam.position.z = 1;
+
+    this.input = new Input(canvas);
+    this.input.bindTouch(this.root);
+    this.truck = createTruckVisual();
+    this.scene.add(this.truck.root);
+    this.scene.add(this.tracks.group);
+    this.scene.add(this.marks.group);
+    this.buildEditorGround();
+    this.scene.add(this.editorGround);
+    this.tracks.enabled = this.rigConfig.tireTracks;
+    this.setupLights();
+    this.bindUi();
+    this.audio.setMuted(this.muted);
+    this.yard = buildYard(LEVELS[0]);
+    this.scene.add(this.yard.group);
+    this.rig = createRig(
+      LEVELS[0].spawn.x,
+      LEVELS[0].spawn.z,
+      LEVELS[0].spawn.heading,
+      LEVELS[0].spawn.trailerHeading,
+    );
+    updateTruckVisual(this.truck, this.rig, 0, false);
+    this.showMenu();
+    this.resize();
+    window.addEventListener("resize", () => this.resize());
+    this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  private setupLights(): void {
+    this.scene.background = new THREE.Color(0x8ea4b5);
+    this.scene.fog = new THREE.Fog(0x8ea4b5, 55, 140);
+    const hemi = new THREE.HemisphereLight(0xe4eef6, 0x5a5348, 1.05);
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.7);
+    const fill = new THREE.DirectionalLight(0xb9cce0, 0.35);
+    fill.position.set(-20, 18, -12);
+    sun.position.set(28, 42, 16);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.near = 4;
+    sun.shadow.camera.far = 120;
+    sun.shadow.camera.left = -50;
+    sun.shadow.camera.right = 50;
+    sun.shadow.camera.top = 50;
+    sun.shadow.camera.bottom = -50;
+    sun.shadow.bias = -0.00025;
+    this.scene.add(hemi, sun, fill);
+  }
+
+  private makeMirrorQuad(texture: THREE.Texture, flip: boolean): THREE.Mesh {
+    const mat = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    if (flip) mesh.scale.x = -1;
+    return mesh;
+  }
+
+  private makeMirrorFrame(): THREE.Mesh {
+    return new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0x1a1f26 }),
+    );
+  }
+
+  private bindUi(): void {
+    this.root.querySelector("#btn-camera")?.addEventListener("click", () => {
+      this.input.cameraPressed = true;
+    });
+    this.root.querySelector("#btn-restart")?.addEventListener("click", () => {
+      this.input.restartPressed = true;
+    });
+    this.root.querySelector("#btn-gear")?.addEventListener("click", () => {
+      this.input.gearPressed = true;
+    });
+    this.root.querySelector("#btn-mute")?.addEventListener("click", () => {
+      this.input.mutePressed = true;
+    });
+    this.root.querySelector("#btn-menu")?.addEventListener("click", () => this.showMenu());
+    this.root.querySelector("#btn-editor")?.addEventListener("click", () => this.openEditor());
+    this.root.querySelector("#btn-editor-menu")?.addEventListener("click", () => this.openEditor());
+    this.root.querySelector("#btn-editor-back")?.addEventListener("click", () => this.closeEditor());
+    this.root.querySelector("#btn-editor-drive")?.addEventListener("click", () => this.proveRig());
+    this.root.querySelectorAll<HTMLButtonElement>("[data-level]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = Number(btn.dataset.level);
+        void this.startLevel(id);
+      });
+    });
+    this.root.querySelector("#btn-again")?.addEventListener("click", () => {
+      void this.startLevel(this.level.id);
+    });
+    this.root.querySelector("#btn-next")?.addEventListener("click", () => {
+      const next = this.level.id < LEVELS.length ? this.level.id + 1 : 1;
+      void this.startLevel(next);
+    });
+    this.root.querySelector("#btn-complete-menu")?.addEventListener("click", () => this.showMenu());
+    const bindSlider = (id: string, key: keyof RigConfig) => {
+      this.root.querySelector<HTMLInputElement>(id)?.addEventListener("input", (event) => {
+        const value = Number((event.target as HTMLInputElement).value);
+        this.applyEditorConfig({ ...this.rigConfig, [key]: value });
+      });
+    };
+    bindSlider("#rig-wheelbase", "wheelbase");
+    bindSlider("#rig-hitch", "hitchFromRearAxle");
+    bindSlider("#rig-axle", "trailerAxleLength");
+    bindSlider("#rig-overhang", "trailerRearOverhang");
+    bindSlider("#rig-steer", "maxSteerDeg");
+    this.root.querySelector<HTMLInputElement>("#rig-tracks")?.addEventListener("change", (event) => {
+      const checked = (event.target as HTMLInputElement).checked;
+      this.applyEditorConfig({ ...this.rigConfig, tireTracks: checked });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const preset = PRESETS.find((item) => item.id === btn.dataset.preset);
+        if (!preset) return;
+        this.applyEditorConfig({ ...preset.config, tireTracks: this.rigConfig.tireTracks });
+      });
+    });
+  }
+
+  private showMenu(): void {
+    this.phase = "menu";
+    this.marks.group.visible = false;
+    this.editorGround.visible = false;
+    this.tracks.group.visible = true;
+    if (this.yard) this.yard.group.visible = true;
+    this.root.classList.remove("playing", "complete", "editor");
+    this.root.classList.add("menu");
+    const list = this.root.querySelector("#level-list");
+    if (list) {
+      list.innerHTML = LEVELS.map((level) => {
+        const best = loadBest(level.id);
+        const bestText = best
+          ? `Bästa ${formatTime(best.time)} · ${best.omtag} omtag · ${starsLabel(best.stars)}`
+          : "Inget rekord ännu";
+        return `<button class="level-card" data-level="${level.id}">
+          <span class="level-num">Bana ${level.id}</span>
+          <strong>${level.name}</strong>
+          <em>${level.blurb}</em>
+          <small>${bestText}</small>
+        </button>`;
+      }).join("");
+      list.querySelectorAll<HTMLButtonElement>("[data-level]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          void this.startLevel(Number(btn.dataset.level));
+        });
+      });
+    }
+  }
+
+  private async startLevel(id: number): Promise<void> {
+    await this.audio.resume();
+    this.level = getLevel(id);
+    if (this.yard) this.scene.remove(this.yard.group);
+    this.yard = buildYard(this.level);
+    this.scene.add(this.yard.group);
+    this.rig = createRig(
+      this.level.spawn.x,
+      this.level.spawn.z,
+      this.level.spawn.heading,
+      this.level.spawn.trailerHeading,
+    );
+    this.prevRig = { ...this.rig };
+    this.score = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
+    this.holdDock = 0;
+    this.collisionFlash = 0;
+    this.collisionCool = 0;
+    this.distance = 0;
+    this.lookYaw = 0;
+    this.cameraMode = "cab";
+    this.phase = "playing";
+    this.tracks.reset();
+    this.tracks.group.visible = true;
+    this.marks.group.visible = false;
+    this.editorGround.visible = false;
+    if (this.yard) this.yard.group.visible = true;
+    this.root.classList.remove("menu", "complete", "editor");
+    this.root.classList.add("playing");
+    updateTruckVisual(this.truck, this.rig, 0, false);
+  }
+
+  private openEditor(): void {
+    this.editorReturn = this.phase === "playing" || this.phase === "complete" ? "playing" : "menu";
+    this.phase = "editor";
+    this.root.classList.remove("menu", "playing", "complete");
+    this.root.classList.add("editor");
+    if (this.yard) this.yard.group.visible = false;
+    this.editorGround.visible = true;
+    this.marks.group.visible = true;
+    this.tracks.group.visible = false;
+    this.rig = createRig(0, 1.5, 0, 0);
+    this.rebuildTruck();
+    this.syncEditorUi();
+    this.marks.rebuild(this.rigConfig);
+    updateTruckVisual(this.truck, this.rig, 0, false);
+  }
+
+  private closeEditor(): void {
+    this.marks.group.visible = false;
+    this.editorGround.visible = false;
+    this.tracks.group.visible = true;
+    if (this.yard) this.yard.group.visible = true;
+    if (this.editorReturn === "playing") void this.startLevel(this.level.id);
+    else this.showMenu();
+  }
+
+  private proveRig(): void {
+    this.marks.group.visible = false;
+    this.editorGround.visible = false;
+    this.tracks.group.visible = true;
+    if (this.yard) this.yard.group.visible = true;
+    void this.startLevel(this.level.id || 1);
+  }
+
+  private rebuildTruck(): void {
+    this.scene.remove(this.truck.root);
+    disposeTruckVisual(this.truck);
+    this.truck = createTruckVisual();
+    this.scene.add(this.truck.root);
+  }
+
+  private applyEditorConfig(next: RigConfig): void {
+    this.rigConfig = applyRigConfig(next);
+    saveRigConfig(this.rigConfig);
+    this.tracks.enabled = this.rigConfig.tireTracks;
+    this.rebuildTruck();
+    this.rig = createRig(0, 1.5, 0, 0);
+    updateTruckVisual(this.truck, this.rig, 0, false);
+    this.marks.rebuild(this.rigConfig);
+    this.syncEditorUi();
+  }
+
+  private syncEditorUi(): void {
+    setInput("#rig-wheelbase", this.rigConfig.wheelbase);
+    setInput("#rig-hitch", this.rigConfig.hitchFromRearAxle);
+    setInput("#rig-axle", this.rigConfig.trailerAxleLength);
+    setInput("#rig-overhang", this.rigConfig.trailerRearOverhang);
+    setInput("#rig-steer", this.rigConfig.maxSteerDeg);
+    setText("#val-wheelbase", `${this.rigConfig.wheelbase.toFixed(2)} m`);
+    setText("#val-hitch", `${this.rigConfig.hitchFromRearAxle.toFixed(2)} m`);
+    setText("#val-axle", `${this.rigConfig.trailerAxleLength.toFixed(2)} m`);
+    setText("#val-overhang", `${this.rigConfig.trailerRearOverhang.toFixed(2)} m`);
+    setText("#val-steer", `${this.rigConfig.maxSteerDeg.toFixed(0)}°`);
+    const tracks = this.root.querySelector<HTMLInputElement>("#rig-tracks");
+    if (tracks) tracks.checked = this.rigConfig.tireTracks;
+  }
+
+  private buildEditorGround(): void {
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 28),
+      new THREE.MeshStandardMaterial({ color: 0x2c333c, roughness: 0.95 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.editorGround.add(ground);
+    const grid = new THREE.GridHelper(28, 28, 0x6d7b88, 0x3d4650);
+    grid.position.y = 0.01;
+    this.editorGround.add(grid);
+    this.editorGround.visible = false;
+    this.marks.group.visible = false;
+  }
+
+  private frame(): void {
+    const now = performance.now();
+    const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    const input = this.input.sample();
+
+    if (input.muteToggle) {
+      this.muted = !this.muted;
+      this.audio.setMuted(this.muted);
+      saveMute(this.muted);
+    }
+
+    if (this.phase === "playing") {
+      if (input.cameraToggle) this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
+      if (input.restart) void this.startLevel(this.level.id);
+      this.updatePlay(dt, input);
+    }
+
+    this.updateCameras(dt, input.look);
+    this.render();
+    this.updateHud();
+    this.audio.update(
+      dt,
+      this.rig.speed,
+      this.rig.gear === "R" && Math.abs(this.rig.speed) > 0.05,
+      this.phase === "playing",
+    );
+  }
+
+  private updatePlay(dt: number, input: ReturnType<Input["sample"]>): void {
+    if (!this.yard) return;
+    const movingInput =
+      input.throttle > 0.05 || input.brake > 0.05 || Math.abs(input.steer) > 0.05 || input.handbrake;
+    if (movingInput) this.score.started = true;
+    if (this.score.started) this.score.time += dt;
+
+    this.prevRig = { ...this.rig };
+    const next = integrateRig(
+      this.rig,
+      {
+        throttle: input.throttle,
+        brake: input.brake,
+        steer: input.steer,
+        handbrake: input.handbrake,
+        gearToggle: input.gearToggle,
+        wantReverse: input.wantReverse,
+        wantForward: input.wantForward,
+      },
+      dt,
+    );
+
+    if (rigCollides(next, this.yard.colliders)) {
+      this.rig = { ...this.prevRig, speed: 0, steer: next.steer, gear: next.gear };
+      this.collisionFlash = 0.45;
+      if (this.collisionCool <= 0) {
+        this.score.collisions += 1;
+        this.score.time += 3;
+        this.collisionCool = 0.7;
+        this.audio.collision();
+      }
+    } else {
+      this.distance += Math.abs(next.speed) * dt;
+      this.rig = next;
+      if (Math.abs(next.speed) > 0.05) this.tracks.stamp(this.rig);
+    }
+
+    this.collisionCool = Math.max(0, this.collisionCool - dt);
+    this.collisionFlash = Math.max(0, this.collisionFlash - dt);
+
+    if (this.rig.speed > 0.35) {
+      if (this.score.lastMotion === "reverse") this.score.omtag += 1;
+      this.score.lastMotion = "forward";
+    } else if (this.rig.speed < -0.35) {
+      this.score.lastMotion = "reverse";
+    }
+
+    const dock = evaluateDock(this.rig, this.level.dock);
+    updateDockZone(this.yard, dock);
+    if (dock.inside && dock.stopped) {
+      this.holdDock += dt;
+      if (this.holdDock > 0.55) this.completeLevel();
+    } else {
+      this.holdDock = 0;
+    }
+
+    const braking = input.brake > 0.05 || input.handbrake;
+    updateTruckVisual(this.truck, this.rig, this.distance, braking);
+  }
+
+  private completeLevel(): void {
+    this.phase = "complete";
+    this.root.classList.remove("playing");
+    this.root.classList.add("complete");
+    const stars = scoreStars(this.score.omtag, this.score.collisions, this.score.time, this.level.parTime);
+    const best = saveBest(this.level.id, {
+      time: this.score.time,
+      omtag: this.score.omtag,
+      stars,
+    });
+    this.audio.success();
+    const panel = this.root.querySelector("#complete-panel");
+    if (panel) {
+      panel.innerHTML = `
+        <p class="eyebrow">Lastkaj ${this.level.dock.bay}</p>
+        <h2>${this.level.name}</h2>
+        <div class="stars">${starsLabel(stars)}</div>
+        <dl>
+          <div><dt>Tid</dt><dd>${formatTime(this.score.time)}</dd></div>
+          <div><dt>Omtag</dt><dd>${this.score.omtag}</dd></div>
+          <div><dt>Kollisioner</dt><dd>${this.score.collisions}</dd></div>
+        </dl>
+        <p class="best">Personbästa: ${formatTime(best.time)} · ${best.omtag} omtag</p>
+        <div class="complete-actions">
+          <button id="btn-again-live">Kör igen</button>
+          <button id="btn-next-live">${this.level.id < LEVELS.length ? "Nästa bana" : "Till bana 1"}</button>
+          <button id="btn-menu-live" class="ghost">Banor</button>
+        </div>
+      `;
+      panel.querySelector("#btn-again-live")?.addEventListener("click", () => void this.startLevel(this.level.id));
+      panel.querySelector("#btn-next-live")?.addEventListener("click", () => {
+        const next = this.level.id < LEVELS.length ? this.level.id + 1 : 1;
+        void this.startLevel(next);
+      });
+      panel.querySelector("#btn-menu-live")?.addEventListener("click", () => this.showMenu());
+    }
+  }
+
+  private updateCameras(dt: number, look: number): void {
+    const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
+    this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
+
+    const eyeF = TRACTOR.wheelbase - 0.42;
+    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF - Math.cos(this.rig.heading) * 0.42;
+    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF + Math.sin(this.rig.heading) * 0.42;
+    this.cabCam.position.set(cabX, 2.42, cabZ);
+    const yaw = this.rig.heading + this.lookYaw;
+    this.cabCam.lookAt(
+      cabX + Math.sin(yaw) * 14,
+      0.85,
+      cabZ + Math.cos(yaw) * 14,
+    );
+
+    const tCenter = tractorCenter(this.rig);
+    const rCenter = trailerCenter(this.rig);
+    const midX = (tCenter.x + rCenter.x) * 0.5;
+    const midZ = (tCenter.z + rCenter.z) * 0.5;
+    this.birdCam.position.set(midX + 1.5, 38, midZ - 20);
+    this.birdCam.lookAt(midX, 0.2, midZ + 3);
+
+    this.placeMirrorCam(this.leftMirrorCam, this.truck.leftMirrorAnchor, -1);
+    this.placeMirrorCam(this.rightMirrorCam, this.truck.rightMirrorAnchor, 1);
+
+    this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
+
+    if (this.phase === "editor") {
+      const len = 8 + this.rigConfig.wheelbase + this.rigConfig.trailerAxleLength + this.rigConfig.trailerRearOverhang;
+      const aspect = (this.root.clientWidth || 1) / (this.root.clientHeight || 1);
+      const halfH = Math.max(5.4, len / (2 * aspect) + 2.4);
+      const halfW = halfH * aspect;
+      this.sideCam.left = -halfW;
+      this.sideCam.right = halfW;
+      this.sideCam.top = halfH;
+      this.sideCam.bottom = -halfH;
+      this.sideCam.updateProjectionMatrix();
+      const rearZ = TRACTOR.hitchOffset - this.rigConfig.trailerAxleLength - this.rigConfig.trailerRearOverhang;
+      const noseZ = TRACTOR.wheelbase + TRACTOR.frontOverhang;
+      const midZ = (rearZ + noseZ) * 0.5;
+      this.sideCam.position.set(-18, 2.6, midZ);
+      this.sideCam.lookAt(0, 1.7, midZ + 5.2);
+    }
+  }
+
+  private placeMirrorCam(cam: THREE.PerspectiveCamera, anchor: THREE.Object3D, side: number): void {
+    const world = new THREE.Vector3();
+    anchor.getWorldPosition(world);
+    cam.position.copy(world);
+    const backYaw = this.rig.trailerHeading + Math.PI + side * 0.18;
+    cam.lookAt(
+      world.x + Math.sin(backYaw) * 14 + Math.cos(this.rig.trailerHeading) * side * 1.4,
+      0.55,
+      world.z + Math.cos(backYaw) * 14 - Math.sin(this.rig.trailerHeading) * side * 1.4,
+    );
+  }
+
+  private render(): void {
+    const w = this.root.clientWidth;
+    const h = this.root.clientHeight;
+    const showMirrors = this.phase === "playing" && this.cameraMode === "cab";
+
+    if (showMirrors) {
+      this.truck.cabInterior.visible = false;
+      this.renderer.setRenderTarget(this.leftRT);
+      this.renderer.render(this.scene, this.leftMirrorCam);
+      this.renderer.setRenderTarget(this.rightRT);
+      this.renderer.render(this.scene, this.rightMirrorCam);
+      this.renderer.setRenderTarget(null);
+      this.truck.cabInterior.visible = true;
+    }
+
+    const cam =
+      this.phase === "editor"
+        ? this.sideCam
+        : this.cameraMode === "bird" || this.phase === "menu"
+          ? this.birdCam
+          : this.cabCam;
+    if (this.phase === "menu") {
+      this.birdCam.position.set(18, 32, -22);
+      this.birdCam.lookAt(0, 0, 4);
+    }
+    if (this.scene.fog instanceof THREE.Fog) this.scene.fog.far = this.phase === "editor" ? 400 : 140;
+    this.renderer.autoClear = true;
+    this.renderer.render(this.scene, cam);
+
+    if (showMirrors) {
+      this.layoutMirrors(w, h);
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.overlayScene, this.overlayCam);
+      this.renderer.autoClear = true;
+    }
+  }
+
+  private layoutMirrors(w: number, h: number): void {
+    const mirrorPx = Math.min(320, w * 0.27);
+    const mw = (mirrorPx / w) * 2;
+    const mh = Math.min(0.62, (mirrorPx * 0.68) / h * 2);
+    const y = w < 700 ? 0.02 : -0.04;
+    const leftX = -1 + mw * 0.5 + 0.04;
+    const rightX = 1 - mw * 0.5 - 0.04;
+    this.leftMirrorMesh.scale.set(-mw, mh, 1);
+    this.rightMirrorMesh.scale.set(-mw, mh, 1);
+    this.leftMirrorMesh.position.set(leftX, y, 0);
+    this.rightMirrorMesh.position.set(rightX, y, 0);
+    this.mirrorFrameL.scale.set(mw + 0.03, mh + 0.04, 1);
+    this.mirrorFrameR.scale.set(mw + 0.03, mh + 0.04, 1);
+    this.mirrorFrameL.position.set(leftX, y, -0.01);
+    this.mirrorFrameR.position.set(rightX, y, -0.01);
+  }
+
+  private updateHud(): void {
+    const art = articulation(this.rig);
+    const artDeg = (art * 180) / Math.PI;
+    const steerDeg = (this.rig.steer * 180) / Math.PI;
+    const jack = Math.abs(art) > JACKKNIFE_WARN;
+    const jackHard = Math.abs(art) > JACKKNIFE_LIMIT - 0.08;
+    this.hud.classList.toggle("hidden", this.phase === "menu" || this.phase === "editor");
+    this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing");
+    this.root.classList.toggle("bird", this.cameraMode === "bird" || this.phase === "menu");
+    this.root.classList.toggle("hit", this.collisionFlash > 0);
+    this.root.classList.toggle("jack", jack);
+
+    setText("#hud-level", `Bana ${this.level.id} · ${this.level.name}`);
+    setText("#hud-time", formatTime(this.score.time));
+    setText("#hud-omtag", String(this.score.omtag));
+    setText("#hud-hits", String(this.score.collisions));
+    setText("#hud-gear", gearLabel(this.rig.gear));
+    setText("#hud-steer", `${steerDeg.toFixed(0)}°`);
+    setText("#hud-art", `${artDeg.toFixed(0)}°`);
+    setText("#hud-cam", this.cameraMode === "cab" ? "Hyttvy" : "Ovanifrån");
+    setText("#btn-mute", this.muted ? "Ljud av" : "Ljud på");
+    const warn = this.root.querySelector("#hud-warn");
+    if (warn) {
+      warn.textContent = jackHard ? "Saxningsgräns" : jack ? "Ledvinkel hög" : "";
+    }
+    const dock = evaluateDock(this.rig, this.level.dock);
+    setText("#hud-dock", dock.inside ? "I läge – håll still" : `Kaj ${dock.distance.toFixed(1)} m`);
+  }
+
+  private resize(): void {
+    const w = this.root.clientWidth || window.innerWidth;
+    const h = this.root.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.cabCam.aspect = w / h;
+    this.birdCam.aspect = w / h;
+    this.cabCam.updateProjectionMatrix();
+    this.birdCam.updateProjectionMatrix();
+  }
+}
+
+function setText(selector: string, value: string): void {
+  const el = document.querySelector(selector);
+  if (el) el.textContent = value;
+}
+
+function setInput(selector: string, value: number): void {
+  const el = document.querySelector<HTMLInputElement>(selector);
+  if (el) el.value = String(value);
+}
+
+function sliderHtml(
+  id: string,
+  label: string,
+  range: { min: number; max: number; step: number },
+): string {
+  const valueId = id.replace("rig-", "val-");
+  return `<label class="slider-row">
+    <span>${label}</span>
+    <strong id="${valueId}"></strong>
+    <input id="${id}" type="range" min="${range.min}" max="${range.max}" step="${range.step}" />
+  </label>`;
+}
+
+function shellHtml(): string {
+  return `
+    <canvas id="view"></canvas>
+    <div id="flash"></div>
+    <header id="hud" class="hidden">
+      <div class="hud-top">
+        <div>
+          <div class="brand">Backa Lastbil 3D</div>
+          <div id="hud-level" class="muted"></div>
+        </div>
+        <div class="stats">
+          <div><span>Tid</span><strong id="hud-time">0:00.0</strong></div>
+          <div><span>Omtag</span><strong id="hud-omtag">0</strong></div>
+          <div><span>Kollisioner</span><strong id="hud-hits">0</strong></div>
+        </div>
+        <div class="hud-actions">
+          <button id="btn-camera">Kamera</button>
+          <button id="btn-gear">Växel</button>
+          <button id="btn-restart">Omstart</button>
+          <button id="btn-mute">Ljud på</button>
+          <button id="btn-editor">Ekipage</button>
+          <button id="btn-menu" class="ghost">Banor</button>
+        </div>
+      </div>
+      <div class="hud-drive">
+        <div><span>Växel</span><strong id="hud-gear">D  Fram</strong></div>
+        <div><span>Styrvinkel</span><strong id="hud-steer">0°</strong></div>
+        <div><span>Ledvinkel</span><strong id="hud-art">0°</strong></div>
+        <div><span>Kamera</span><strong id="hud-cam">Hyttvy</strong></div>
+        <div><span>Lastkaj</span><strong id="hud-dock">Kaj</strong></div>
+      </div>
+      <div id="hud-warn" class="warn"></div>
+    </header>
+    <div class="mirrors-caption cab-only"><span>Vänster spegel</span><span>Höger spegel</span></div>
+    <div class="touch">
+      <div class="steer-pad" data-steer>
+        <span>Styr</span>
+        <i></i>
+      </div>
+      <div class="pedals">
+        <button data-reverse>Back</button>
+        <button data-brake>Broms</button>
+        <button data-gas>Gas</button>
+      </div>
+    </div>
+    <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart</p>
+    <section class="menu-screen">
+      <div class="menu-card">
+        <p class="eyebrow">Industrigård · Sverige</p>
+        <h1>Backa Lastbil 3D</h1>
+        <p>Backa semitrailern mot lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
+        <div id="level-list" class="level-list"></div>
+        <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>
+      </div>
+    </section>
+    <section class="editor-screen">
+      <div class="editor-card">
+        <p class="eyebrow">Sidovy · mått i meter</p>
+        <h2>Redigera ekipage</h2>
+        <p class="editor-help">Dra i reglagen. Geometri, fysik och kollision uppdateras direkt.</p>
+        <div class="preset-row">
+          ${PRESETS.map((preset) => `<button data-preset="${preset.id}">${preset.name}</button>`).join("")}
+        </div>
+        ${sliderHtml("rig-wheelbase", "Axelavstånd lastbil", RIG_LIMITS.wheelbase)}
+        ${sliderHtml("rig-hitch", "Kopplingspunkt / överhäng", RIG_LIMITS.hitchFromRearAxle)}
+        <p class="editor-note">Negativt = vändskiva framför bakaxeln. Positivt = dragstång bakom bakaxeln.</p>
+        ${sliderHtml("rig-axle", "Dragets / släpets längd", RIG_LIMITS.trailerAxleLength)}
+        ${sliderHtml("rig-overhang", "Släpets bakre överhäng", RIG_LIMITS.trailerRearOverhang)}
+        ${sliderHtml("rig-steer", "Max styrvinkel", RIG_LIMITS.maxSteerDeg)}
+        <label class="tracks-toggle"><input id="rig-tracks" type="checkbox" /> Däckspår på asfalten</label>
+        <div class="complete-actions">
+          <button id="btn-editor-drive">Provkör / Tillbaka till banan</button>
+          <button id="btn-editor-back" class="ghost">Tillbaka</button>
+        </div>
+      </div>
+    </section>
+    <section class="complete-screen">
+      <div id="complete-panel" class="complete-card"></div>
+    </section>
+  `;
+}
