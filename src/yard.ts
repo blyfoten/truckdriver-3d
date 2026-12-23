@@ -31,9 +31,10 @@ export function buildYard(level: LevelDef): YardBuild {
   const group = new THREE.Group();
   const asphalt = new THREE.MeshStandardMaterial({
     map: asphaltTexture(),
-    roughness: 0.88,
-    color: 0x6a7078,
+    roughness: 0.85,
+    color: 0x5c646e,
     metalness: 0.04,
+    side: THREE.DoubleSide,
   });
   const concrete = new THREE.MeshStandardMaterial({
     map: concreteTexture(),
@@ -48,11 +49,11 @@ export function buildYard(level: LevelDef): YardBuild {
 
   const spanX = level.bounds.maxX - level.bounds.minX + 18;
   const spanZ = level.bounds.maxZ - level.bounds.minZ + 18;
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(spanX, spanZ), asphalt);
-  ground.rotation.x = -Math.PI / 2;
+  // Thin box (not a single-sided plane) so cab-camera winding can never hide asphalt.
+  const ground = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.08, spanZ), asphalt);
   ground.position.set(
     (level.bounds.minX + level.bounds.maxX) * 0.5,
-    0,
+    -0.04,
     (level.bounds.minZ + level.bounds.maxZ) * 0.5,
   );
   ground.receiveShadow = true;
@@ -72,7 +73,7 @@ export function buildYard(level: LevelDef): YardBuild {
   for (const guide of level.guides) {
     const line = new THREE.Mesh(
       new THREE.PlaneGeometry(guide.width, guide.length),
-      new THREE.MeshStandardMaterial({ color: 0xe8d27a, roughness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0xe8d27a, roughness: 0.7, side: THREE.DoubleSide }),
     );
     line.rotation.x = -Math.PI / 2;
     line.rotation.z = -guide.heading;
