@@ -712,25 +712,41 @@ export class Game {
     const glassAspect = 0.62; // must match PerspectiveCamera + WebGLRenderTarget
     const narrow = w < 700;
     const short = h < 520;
+    const captionReservePx = 18;
+
+    const rootRect = this.root.getBoundingClientRect();
+    const hudTopEl = this.root.querySelector<HTMLElement>(".hud-top");
+    const hudVisible = Boolean(hudTopEl) && !this.hud.classList.contains("hidden");
+    const hudRect = hudVisible ? hudTopEl!.getBoundingClientRect() : null;
+    const hudBottomPx = hudRect ? Math.max(0, hudRect.bottom - rootRect.top) : 8;
+    const hudLeftPx = hudRect ? Math.max(0, hudRect.left - rootRect.left) : w * 0.5;
+    const hudRightPx = hudRect ? Math.min(w, hudRect.right - rootRect.left) : w * 0.5;
+    const sideGutterPx = Math.min(hudLeftPx, w - hudRightPx);
 
     // Target large housings; height budget is the usual limiter on short landscape.
-    let mirrorWPx = Math.min(narrow ? w * 0.3 : w * 0.18, narrow ? 180 : 280);
+    let mirrorWPx = Math.min(narrow ? w * 0.28 : w * 0.18, narrow ? 168 : 280);
+    // Flank a compact centered HUD when side gutters fit the housings (desktop + landscape).
+    const canFlank = Boolean(hudRect) && sideGutterPx >= Math.min(mirrorWPx, 96) + 8;
+    if (canFlank) {
+      mirrorWPx = Math.min(mirrorWPx, sideGutterPx - 8);
+    }
     let mirrorHPx = mirrorWPx / glassAspect;
 
-    // Center high along the A-pillars; maximize vertical room above touch / drive HUD.
-    const y = short ? 0.5 : narrow ? 0.52 : 0.51;
-    const bottomClear = short ? 0.04 : 0.1;
-    const maxMh = Math.min(2 * (0.93 - y), 2 * (y - bottomClear));
-    const maxHPx = (maxMh / 2) * h;
-    if (mirrorHPx > maxHPx) {
-      mirrorHPx = maxHPx;
+    // Flanking: mirrors share the HUD's vertical band but sit in free side gutters.
+    // Stacked (full-width HUD): entire glass + labels go below the HUD bar.
+    const topClearPx = canFlank ? captionReservePx + 4 : hudBottomPx + 4 + captionReservePx;
+    const bottomClearPx = short ? h * 0.3 : narrow ? h * 0.24 : h * 0.12;
+    const availHPx = Math.max(72, h - topClearPx - bottomClearPx);
+    if (mirrorHPx > availHPx) {
+      mirrorHPx = availHPx;
       mirrorWPx = mirrorHPx * glassAspect;
+      if (canFlank) mirrorWPx = Math.min(mirrorWPx, sideGutterPx - 8);
+      mirrorHPx = mirrorWPx / glassAspect;
     }
-    // Floor so portrait phones stay usable (was ~62×40 before).
-    const minW = Math.min(128, w * 0.34);
-    if (mirrorWPx < minW) {
+    const minW = Math.min(canFlank ? sideGutterPx - 8 : 120, w * 0.3);
+    if (mirrorWPx < minW && minW > 40) {
       mirrorWPx = minW;
-      mirrorHPx = Math.min(mirrorWPx / glassAspect, maxHPx);
+      mirrorHPx = Math.min(mirrorWPx / glassAspect, availHPx);
       mirrorWPx = mirrorHPx * glassAspect;
     }
 
@@ -739,6 +755,10 @@ export class Game {
     const edgePad = narrow ? 0.01 : 0.014;
     const leftX = -1 + mw * 0.5 + edgePad;
     const rightX = 1 - mw * 0.5 - edgePad;
+
+    // NDC: +1 = top. Glass top in px → center y.
+    const glassTopPx = topClearPx;
+    const y = 1 - (2 * glassTopPx) / h - mh * 0.5;
 
     // Equal inset on both axes so glass pixel aspect stays locked to RT / camera.
     const glassInset = 0.88;
@@ -753,12 +773,13 @@ export class Game {
     this.mirrorFrameL.position.set(leftX, y, 0.01);
     this.mirrorFrameR.position.set(rightX, y, 0.01);
 
-    // Pin captions just above each housing (NDC +1 = top → CSS %).
+    // Pin captions just above each housing; never overlap the top HUD.
     const caption = this.root.querySelector<HTMLElement>(".mirrors-caption");
     if (caption) {
       const topNdc = y + mh * 0.5;
       const topPct = ((1 - topNdc) / 2) * 100;
-      caption.style.top = `max(6px, calc(${topPct.toFixed(2)}% - 18px))`;
+      const minTopPx = canFlank ? 4 : hudBottomPx + 2;
+      caption.style.top = `max(${minTopPx}px, calc(${topPct.toFixed(2)}% - 16px))`;
       caption.style.paddingLeft = `${((leftX - mw * 0.5 + 1) / 2) * 100}%`;
       caption.style.paddingRight = `${((1 - (rightX + mw * 0.5)) / 2) * 100}%`;
     }
