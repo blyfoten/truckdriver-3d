@@ -72,10 +72,10 @@ function boundsWalls(minX: number, maxX: number, minZ: number, maxZ: number): Ob
   const hx = (maxX - minX) * 0.5;
   const hz = (maxZ - minZ) * 0.5;
   return [
-    wall(cx, maxZ, 0, 0.35, hx + 0.4, 2.8),
-    wall(cx, minZ, 0, 0.35, hx + 0.4, 2.8),
-    wall(maxX, cz, Math.PI / 2, 0.35, hz + 0.4, 2.8),
-    wall(minX, cz, Math.PI / 2, 0.35, hz + 0.4, 2.8),
+    wall(cx, maxZ, 0, 0.38, hx + 0.4, 4.0),
+    wall(cx, minZ, 0, 0.38, hx + 0.4, 4.0),
+    wall(maxX, cz, Math.PI / 2, 0.38, hz + 0.4, 4.0),
+    wall(minX, cz, Math.PI / 2, 0.38, hz + 0.4, 4.0),
   ];
 }
 

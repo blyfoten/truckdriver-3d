@@ -10,6 +10,21 @@ export interface InputState {
   wantReverse: boolean;
   wantForward: boolean;
   muteToggle: boolean;
+  gamepadConnected: boolean;
+}
+
+function deadzoneAxis(raw: number, dz = 0.08): number {
+  if (Math.abs(raw) <= dz) return 0;
+  const n = (Math.abs(raw) - dz) / (1 - dz);
+  // Subtle progressive curve for fine reversing corrections while keeping full lock linear
+  return Math.sign(raw) * (0.55 * n + 0.45 * n * n);
+}
+
+function triggerValue(btn: GamepadButton | undefined, dz = 0.04): number {
+  if (!btn) return 0;
+  const v = typeof btn.value === "number" ? btn.value : btn.pressed ? 1 : 0;
+  if (v <= dz) return 0;
+  return Math.min(1, (v - dz) / (1 - dz));
 }
 
 export class Input {
@@ -25,9 +40,11 @@ export class Input {
     wantReverse: false,
     wantForward: false,
     muteToggle: false,
+    gamepadConnected: false,
   };
 
   private keys = new Set<string>();
+  private prevPadButtons = new Map<number, boolean[]>();
   private touchSteer = 0;
   private touchThrottle = 0;
   private touchReverse = false;
@@ -78,18 +95,71 @@ export class Input {
     const lookLeft = this.keys.has("KeyQ");
     const lookRight = this.keys.has("KeyE");
 
-    this.state.steer = Math.abs(this.touchSteer) > 0.04 ? this.touchSteer : keySteer;
-    this.state.wantReverse = down || this.touchReverse;
-    this.state.wantForward = (up && !down) || this.touchForward;
-    this.state.throttle = up || down || this.touchReverse || this.touchForward ? 1 : this.touchThrottle;
-    if (this.touchThrottle > 0 && !this.touchReverse && !this.touchForward) this.state.throttle = this.touchThrottle;
-    this.state.brake = 0;
-    this.state.handbrake = this.keys.has("Space");
-    this.state.look = (lookRight ? 1 : 0) - (lookLeft ? 1 : 0) + this.lookDrag;
-    this.state.cameraToggle = this.consume("cameraPressed");
-    this.state.restart = this.consume("restartPressed");
-    this.state.gearToggle = this.consume("gearPressed");
-    this.state.muteToggle = this.consume("mutePressed");
+    let steer = Math.abs(this.touchSteer) > 0.04 ? this.touchSteer : keySteer;
+    let throttle = up || down || this.touchReverse || this.touchForward ? 1 : this.touchThrottle;
+    if (this.touchThrottle > 0 && !this.touchReverse && !this.touchForward) throttle = this.touchThrottle;
+    let brake = 0;
+    let handbrake = this.keys.has("Space");
+    let look = (lookRight ? 1 : 0) - (lookLeft ? 1 : 0) + this.lookDrag;
+    let cameraToggle = this.consume("cameraPressed");
+    let restart = this.consume("restartPressed");
+    let gearToggle = this.consume("gearPressed");
+    let wantReverse = down || this.touchReverse;
+    let wantForward = (up && !down) || this.touchForward;
+    const muteToggle = this.consume("mutePressed");
+
+    // Merge HTML5 Gamepad (standard Xbox / PlayStation layout, matching driftmaster)
+    let connected = false;
+    const pads = typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const pad of pads) {
+      if (!pad || !pad.connected) continue;
+      connected = true;
+
+      const prev = this.prevPadButtons.get(pad.index) ?? [];
+      const pressed = pad.buttons.map((b) => Boolean(b?.pressed));
+      const justPressed = (idx: number) => Boolean(pressed[idx]) && !prev[idx];
+      this.prevPadButtons.set(pad.index, pressed);
+
+      // Left stick X → analog steering (+1 = right, -1 = left)
+      const padSteer = deadzoneAxis(pad.axes[0] ?? 0, 0.08);
+      if (Math.abs(padSteer) > Math.abs(steer)) steer = padSteer;
+
+      // Right stick X → smooth analog cab look left/right
+      const padLook = deadzoneAxis(pad.axes[2] ?? 0, 0.12);
+      if (Math.abs(padLook) > Math.abs(look)) look = padLook;
+
+      // RT (7) → analog accelerator, LT (6) → analog brake
+      const rt = triggerValue(pad.buttons[7], 0.04);
+      const lt = triggerValue(pad.buttons[6], 0.04);
+      if (rt > throttle) throttle = rt;
+      if (lt > brake) brake = lt;
+
+      // A (0) or RB (5) → handbrake (matches driftmaster)
+      if (pressed[0] || pressed[5]) handbrake = true;
+
+      // B (1) or LB (4) → shift D/R; D-pad Up (12) = D, D-pad Down (13) = R
+      if (justPressed(1) || justPressed(4)) gearToggle = true;
+      if (justPressed(12)) wantForward = true;
+      if (justPressed(13)) wantReverse = true;
+
+      // Y (3) → camera toggle; Select/Back (8) → restart (matches driftmaster)
+      if (justPressed(3)) cameraToggle = true;
+      if (justPressed(8)) restart = true;
+    }
+
+    this.state.steer = steer;
+    this.state.throttle = throttle;
+    this.state.brake = brake;
+    this.state.handbrake = handbrake;
+    this.state.look = Math.max(-1, Math.min(1, look));
+    this.state.cameraToggle = cameraToggle;
+    this.state.restart = restart;
+    this.state.gearToggle = gearToggle;
+    this.state.wantReverse = wantReverse;
+    this.state.wantForward = wantForward;
+    this.state.muteToggle = muteToggle;
+    this.state.gamepadConnected = connected;
+
     this.lookDrag *= 0.86;
     return this.state;
   }

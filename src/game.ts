@@ -27,7 +27,7 @@ import {
   type RigConfig,
 } from "./rigConfig";
 import { TireTracks } from "./tracks";
-import { mirrorHousingTexture } from "./textures";
+import { mirrorHousingTexture, realisticSkyTexture } from "./textures";
 import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
 import type { CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
 import { buildYard, updateDockZone, type YardBuild } from "./yard";
@@ -71,6 +71,8 @@ export class Game {
   private rightMirrorMesh: THREE.Mesh;
   private mirrorFrameL: THREE.Mesh;
   private mirrorFrameR: THREE.Mesh;
+  private skyDome: THREE.Mesh | null = null;
+  private lastGamepadConnected = false;
 
   private readonly root: HTMLElement;
 
@@ -89,10 +91,10 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
 
-    this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 240);
-    this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 260);
-    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 180);
-    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 180);
+    this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 360);
+    this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 380);
+    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
+    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
     this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
 
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
@@ -138,65 +140,44 @@ export class Game {
   }
 
   private setupLights(): void {
-    this.scene.background = new THREE.Color(0x9ab4c8);
-    this.scene.fog = new THREE.Fog(0x9ab4c8, 60, 150);
+    this.scene.background = new THREE.Color(0x9ec0dc);
+    this.scene.fog = new THREE.Fog(0xb8d0e2, 85, 220);
 
-    // Procedural daylight environment map for crisp metallic chrome, leather, and paint reflections
+    // High-resolution sunlit Nordic cloud sky used for both sky dome & PBR environment reflections
+    const skyTex = realisticSkyTexture();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envScene = new THREE.Scene();
-    const skyCanvas = document.createElement("canvas");
-    skyCanvas.width = 512;
-    skyCanvas.height = 256;
-    const sctx = skyCanvas.getContext("2d");
-    if (sctx) {
-      const grad = sctx.createLinearGradient(0, 0, 0, 256);
-      grad.addColorStop(0.0, "#4c7aa8");
-      grad.addColorStop(0.36, "#9cc0dc");
-      grad.addColorStop(0.5, "#dce8f2");
-      grad.addColorStop(0.54, "#7d848a");
-      grad.addColorStop(1.0, "#383d42");
-      sctx.fillStyle = grad;
-      sctx.fillRect(0, 0, 512, 256);
-      // Warm sun glow in sky dome
-      const sunGlow = sctx.createRadialGradient(340, 74, 4, 340, 74, 62);
-      sunGlow.addColorStop(0, "rgba(255,250,235,0.95)");
-      sunGlow.addColorStop(0.35, "rgba(255,240,210,0.4)");
-      sunGlow.addColorStop(1, "rgba(255,240,210,0)");
-      sctx.fillStyle = sunGlow;
-      sctx.fillRect(270, 10, 140, 140);
-    }
-    const skyTex = new THREE.CanvasTexture(skyCanvas);
-    skyTex.colorSpace = THREE.SRGBColorSpace;
     const envSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(20, 24, 16),
+      new THREE.SphereGeometry(20, 32, 20),
       new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide }),
     );
     envScene.add(envSphere);
     const envRT = pmrem.fromScene(envScene, 0.03);
     this.scene.environment = envRT.texture;
-    this.scene.environmentIntensity = 0.82;
+    this.scene.environmentIntensity = 0.88;
     pmrem.dispose();
 
-    // Visible panoramic sky dome in main scene
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(185, 32, 18),
+    // Visible panoramic sunlit cloud sky dome
+    this.skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(240, 40, 24),
       new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false }),
     );
-    this.scene.add(skyDome);
+    this.skyDome.rotation.y = 0.35;
+    this.scene.add(this.skyDome);
 
-    const hemi = new THREE.HemisphereLight(0xeef5fc, 0x5c554a, 1.15);
-    const sun = new THREE.DirectionalLight(0xfff4df, 1.85);
-    const fill = new THREE.DirectionalLight(0xbcd2e8, 0.45);
-    fill.position.set(-22, 18, -14);
-    sun.position.set(28, 42, 16);
+    const hemi = new THREE.HemisphereLight(0xf2f7ff, 0x5c6254, 1.18);
+    const sun = new THREE.DirectionalLight(0xfff5df, 1.92);
+    const fill = new THREE.DirectionalLight(0xbed6ee, 0.48);
+    fill.position.set(-24, 18, -16);
+    sun.position.set(32, 44, 20);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 120;
-    sun.shadow.camera.left = -50;
-    sun.shadow.camera.right = 50;
-    sun.shadow.camera.top = 50;
-    sun.shadow.camera.bottom = -50;
+    sun.shadow.camera.far = 135;
+    sun.shadow.camera.left = -52;
+    sun.shadow.camera.right = 52;
+    sun.shadow.camera.top = 52;
+    sun.shadow.camera.bottom = -52;
     sun.shadow.bias = -0.00025;
     this.scene.add(hemi, sun, fill);
   }
@@ -455,6 +436,23 @@ export class Game {
       this.updatePlay(dt, input);
     }
 
+    if (this.yard) {
+      for (const rotor of this.yard.rotors) {
+        rotor.rotation.z -= dt * 0.55;
+      }
+    }
+
+    if (input.gamepadConnected !== this.lastGamepadConnected) {
+      this.lastGamepadConnected = input.gamepadConnected;
+      this.root.classList.toggle("gamepad", input.gamepadConnected);
+      setText(
+        ".hint",
+        input.gamepadConnected
+          ? "Handkontroll: LS styr · RT gas · LT broms · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
+          : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
+      );
+    }
+
     this.updateCameras(dt, input.look);
     this.render();
     this.updateHud();
@@ -586,11 +584,16 @@ export class Game {
       cabZ + Math.cos(yaw) * 14,
     );
 
-    // Cab view: disable fog so asphalt doesn't wash into sky-blue.
+    // Gentle atmospheric haze on distant hills while keeping yard asphalt crisp
     if (this.cameraMode === "cab" && this.phase === "playing") {
-      this.scene.fog = null;
+      this.scene.fog = new THREE.Fog(0xc6daea, 95, 240);
     } else if (!(this.scene.fog instanceof THREE.Fog)) {
-      this.scene.fog = new THREE.Fog(0x8ea4b5, 55, 140);
+      this.scene.fog = new THREE.Fog(0xb8d0e2, 85, 220);
+    }
+
+    if (this.skyDome) {
+      this.skyDome.visible = this.phase !== "editor";
+      this.skyDome.position.set(this.rig.x, 0, this.rig.z);
     }
 
     const tCenter = tractorCenter(this.rig);
@@ -682,8 +685,8 @@ export class Game {
       this.birdCam.lookAt(0, 0, 4);
     }
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = 55;
-      this.scene.fog.far = this.phase === "editor" ? 400 : 140;
+      this.scene.fog.near = this.phase === "editor" ? 180 : 95;
+      this.scene.fog.far = this.phase === "editor" ? 450 : 240;
     }
     // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
     const hideShell = cam === this.cabCam && this.phase === "playing";
@@ -831,7 +834,7 @@ function shellHtml(): string {
         <span class="drive-label">Gas</span>
       </div>
     </div>
-    <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart</p>
+    <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds</p>
     <section class="menu-screen">
       <div class="menu-card">
         <p class="eyebrow">Industrigård · Sverige</p>

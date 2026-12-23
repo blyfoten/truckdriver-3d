@@ -202,12 +202,19 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
   const driveSign = next.gear === "D" ? 1 : -1;
   let accel = 0;
 
-  if (input.handbrake || input.brake > 0.05) {
+  if (input.handbrake || input.brake > 0.04) {
     const brake = input.handbrake ? 1 : input.brake;
     if (Math.abs(next.speed) < 0.08) next.speed = 0;
     else accel = -Math.sign(next.speed) * TRACTOR.brake * brake;
-  } else if (input.throttle > 0.04) {
-    accel = driveSign * TRACTOR.accel * input.throttle;
+  } else if (input.throttle > 0.03) {
+    // Analog throttle modulation: light trigger feathering gives smooth low-speed creep control
+    const targetSpeed = maxSpeed * (0.18 + 0.82 * input.throttle);
+    const speedInGear = next.speed * driveSign;
+    if (speedInGear > targetSpeed + 0.12) {
+      accel = -driveSign * TRACTOR.drag * 0.85;
+    } else {
+      accel = driveSign * TRACTOR.accel * (0.28 + 0.72 * input.throttle);
+    }
   } else {
     if (Math.abs(next.speed) < 0.05) next.speed = 0;
     else accel = -Math.sign(next.speed) * TRACTOR.drag;
