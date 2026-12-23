@@ -4,7 +4,7 @@ import { rigCollides } from "./collision";
 import { evaluateDock, scoreStars } from "./docking";
 import { Input } from "./input";
 import { LEVELS, getLevel } from "./levels";
-import { clamp, damp, formatTime, starsLabel } from "./math";
+import { clamp, damp, formatTime, headingForward, headingRight, starsLabel } from "./math";
 import {
   JACKKNIFE_LIMIT,
   JACKKNIFE_WARN,
@@ -88,7 +88,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
 
-    this.cabCam = new THREE.PerspectiveCamera(70, 1, 0.08, 220);
+    this.cabCam = new THREE.PerspectiveCamera(82, 1, 0.08, 220);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 260);
     this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
     this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
@@ -519,17 +519,30 @@ export class Game {
     const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
     this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
 
-    const eyeF = TRACTOR.wheelbase - 1.0;
-    const rightOffset = 0.18;
-    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * rightOffset;
-    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * rightOffset;
-    this.cabCam.position.set(cabX, 2.22, cabZ);
+    // Sit inside the cab, slightly left for LHD.
+    // Write world matrix directly so vehicle −X stays on screen-left (lookAt(+Z) flips it).
+    const eyeF = TRACTOR.wheelbase - 0.85;
+    const lateral = -0.22;
     const yaw = this.rig.heading + this.lookYaw;
-    this.cabCam.lookAt(
-      cabX + Math.sin(yaw) * 14,
-      1.55,
-      cabZ + Math.cos(yaw) * 14,
+    const fwd = headingForward(yaw);
+    const right = headingRight(yaw);
+    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * lateral;
+    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * lateral;
+    const eyeY = 2.28;
+    const forwardAxis = new THREE.Vector3(fwd.x, -0.02, fwd.z).normalize();
+    const rightAxis = new THREE.Vector3(right.x, 0, right.z).normalize();
+    const upAxis = new THREE.Vector3().crossVectors(forwardAxis, rightAxis).normalize();
+    rightAxis.crossVectors(upAxis, forwardAxis).normalize();
+    this.cabCam.matrixAutoUpdate = false;
+    this.cabCam.matrixWorldAutoUpdate = false;
+    this.cabCam.matrix.makeBasis(
+      rightAxis,
+      upAxis,
+      new THREE.Vector3(-forwardAxis.x, -forwardAxis.y, -forwardAxis.z),
     );
+    this.cabCam.matrix.setPosition(cabX, eyeY, cabZ);
+    this.cabCam.matrixWorld.copy(this.cabCam.matrix);
+    this.cabCam.matrixWorldInverse.copy(this.cabCam.matrix).invert();
 
     const tCenter = tractorCenter(this.rig);
     const rCenter = trailerCenter(this.rig);
@@ -565,11 +578,13 @@ export class Game {
     const world = new THREE.Vector3();
     anchor.getWorldPosition(world);
     cam.position.copy(world);
-    const backYaw = this.rig.trailerHeading + Math.PI + side * 0.18;
+    // Rigid with the cab: aim rearward from tractor heading (not trailer articulation).
+    const heading = this.rig.heading;
+    const backYaw = heading + Math.PI + side * 0.22;
     cam.lookAt(
-      world.x + Math.sin(backYaw) * 14 + Math.cos(this.rig.trailerHeading) * side * 1.4,
+      world.x + Math.sin(backYaw) * 14 + Math.cos(heading) * side * 1.35,
       0.55,
-      world.z + Math.cos(backYaw) * 14 - Math.sin(this.rig.trailerHeading) * side * 1.4,
+      world.z + Math.cos(backYaw) * 14 - Math.sin(heading) * side * 1.35,
     );
   }
 
@@ -599,8 +614,12 @@ export class Game {
       this.birdCam.lookAt(0, 0, 4);
     }
     if (this.scene.fog instanceof THREE.Fog) this.scene.fog.far = this.phase === "editor" ? 400 : 140;
+    // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
+    const hideShell = cam === this.cabCam && this.phase === "playing";
+    if (hideShell) this.truck.cabShell.visible = false;
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, cam);
+    if (hideShell) this.truck.cabShell.visible = true;
 
     if (showMirrors) {
       this.layoutMirrors(w, h);
