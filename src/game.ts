@@ -88,7 +88,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
 
-    this.cabCam = new THREE.PerspectiveCamera(70, 1, 0.08, 220);
+    this.cabCam = new THREE.PerspectiveCamera(80, 1, 0.08, 220);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 260);
     this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
     this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.55, 0.12, 180);
@@ -519,17 +519,30 @@ export class Game {
     const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
     this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
 
-    const eyeF = TRACTOR.wheelbase - 1.0;
-    const rightOffset = 0.18;
-    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * rightOffset;
-    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * rightOffset;
-    this.cabCam.position.set(cabX, 2.22, cabZ);
+    // Centered in the cab. lookAt keeps a right-handed camera (det > 0) so the
+    // asphalt plane is not back-face culled. Interior X is mirrored for LHD.
+    const eyeF = TRACTOR.wheelbase - 0.5;
+    const lateral = 0;
     const yaw = this.rig.heading + this.lookYaw;
+    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * lateral;
+    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * lateral;
+    this.cabCam.matrixAutoUpdate = true;
+    this.cabCam.matrixWorldAutoUpdate = true;
+    this.cabCam.up.set(0, 1, 0);
+    this.cabCam.position.set(cabX, 2.2, cabZ);
+    // Slight downward look so asphalt sits under yard objects, not washed into sky.
     this.cabCam.lookAt(
       cabX + Math.sin(yaw) * 14,
-      1.55,
+      0.85,
       cabZ + Math.cos(yaw) * 14,
     );
+
+    // Cab view: disable fog so asphalt doesn't wash into sky-blue.
+    if (this.cameraMode === "cab" && this.phase === "playing") {
+      this.scene.fog = null;
+    } else if (!(this.scene.fog instanceof THREE.Fog)) {
+      this.scene.fog = new THREE.Fog(0x8ea4b5, 55, 140);
+    }
 
     const tCenter = tractorCenter(this.rig);
     const rCenter = trailerCenter(this.rig);
@@ -565,11 +578,13 @@ export class Game {
     const world = new THREE.Vector3();
     anchor.getWorldPosition(world);
     cam.position.copy(world);
-    const backYaw = this.rig.trailerHeading + Math.PI + side * 0.18;
+    // Rigid with the cab: aim rearward from tractor heading (not trailer articulation).
+    const heading = this.rig.heading;
+    const backYaw = heading + Math.PI + side * 0.22;
     cam.lookAt(
-      world.x + Math.sin(backYaw) * 14 + Math.cos(this.rig.trailerHeading) * side * 1.4,
+      world.x + Math.sin(backYaw) * 14 + Math.cos(heading) * side * 1.35,
       0.55,
-      world.z + Math.cos(backYaw) * 14 - Math.sin(this.rig.trailerHeading) * side * 1.4,
+      world.z + Math.cos(backYaw) * 14 - Math.sin(heading) * side * 1.35,
     );
   }
 
@@ -598,9 +613,16 @@ export class Game {
       this.birdCam.position.set(18, 32, -22);
       this.birdCam.lookAt(0, 0, 4);
     }
-    if (this.scene.fog instanceof THREE.Fog) this.scene.fog.far = this.phase === "editor" ? 400 : 140;
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = 55;
+      this.scene.fog.far = this.phase === "editor" ? 400 : 140;
+    }
+    // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
+    const hideShell = cam === this.cabCam && this.phase === "playing";
+    if (hideShell) this.truck.cabShell.visible = false;
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, cam);
+    if (hideShell) this.truck.cabShell.visible = true;
 
     if (showMirrors) {
       this.layoutMirrors(w, h);
@@ -612,10 +634,11 @@ export class Game {
   }
 
   private layoutMirrors(w: number, h: number): void {
-    const mirrorPx = Math.min(320, w * 0.27);
+    // Slightly smaller so slim A-pillars / side glass stay readable beside them.
+    const mirrorPx = Math.min(280, w * 0.22);
     const mw = (mirrorPx / w) * 2;
-    const mh = Math.min(0.62, (mirrorPx * 0.68) / h * 2);
-    const y = w < 700 ? 0.02 : -0.04;
+    const mh = Math.min(0.55, (mirrorPx * 0.68) / h * 2);
+    const y = w < 700 ? 0.06 : 0.02;
     const leftX = -1 + mw * 0.5 + 0.04;
     const rightX = 1 - mw * 0.5 - 0.04;
     this.leftMirrorMesh.scale.set(-mw, mh, 1);

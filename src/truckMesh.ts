@@ -16,6 +16,8 @@ export interface TruckVisual {
   leftMirrorAnchor: THREE.Object3D;
   rightMirrorAnchor: THREE.Object3D;
   cabInterior: THREE.Group;
+  /** Exterior cab panels that occlude the interior; hide while rendering cab camera. */
+  cabShell: THREE.Group;
   reverseLights: THREE.Mesh[];
   brakeLights: THREE.Mesh[];
   rigType: RigType;
@@ -95,15 +97,18 @@ export function createTruckVisual(): TruckVisual {
   tractor.add(box(2.48, 0.55, 1.7, dark, 0, 0.95, -0.15));
 
   const cabZ = TRACTOR.wheelbase - 0.15;
-  tractor.add(box(2.46, 0.72, 2.2, cabPaint, 0, 1.42, cabZ));
-  tractor.add(box(2.5, 0.16, 2.24, cabPaint, 0, 2.96, cabZ));
-  tractor.add(box(0.1, 1.5, 2.15, cabPaint, -1.2, 2.2, cabZ));
-  tractor.add(box(0.1, 1.5, 2.15, cabPaint, 1.2, 2.2, cabZ));
-  tractor.add(box(2.42, 1.5, 0.1, cabPaint, 0, 2.2, cabZ - 1.08));
-  tractor.add(box(2.42, 0.42, 0.1, cabPaint, 0, 1.55, cabZ + 1.08));
-  tractor.add(box(2.16, 0.92, 0.05, glass, 0, 2.22, cabZ + 1.12, false));
-  tractor.add(box(0.05, 0.78, 1.2, glass, -1.26, 2.2, cabZ + 0.12, false));
-  tractor.add(box(0.05, 0.78, 1.2, glass, 1.26, 2.2, cabZ + 0.12, false));
+  const cabShell = new THREE.Group();
+  cabShell.add(box(2.46, 0.72, 2.2, cabPaint, 0, 1.42, cabZ));
+  cabShell.add(box(2.5, 0.16, 2.24, cabPaint, 0, 2.96, cabZ));
+  cabShell.add(box(0.1, 1.5, 2.15, cabPaint, -1.2, 2.2, cabZ));
+  cabShell.add(box(0.1, 1.5, 2.15, cabPaint, 1.2, 2.2, cabZ));
+  cabShell.add(box(2.42, 1.5, 0.1, cabPaint, 0, 2.2, cabZ - 1.08));
+  cabShell.add(box(2.42, 0.42, 0.1, cabPaint, 0, 1.55, cabZ + 1.08));
+  cabShell.add(box(2.28, 1.15, 0.05, glass, 0, 2.28, cabZ + 1.12, false));
+  cabShell.add(box(0.05, 0.95, 1.35, glass, -1.26, 2.25, cabZ + 0.05, false));
+  cabShell.add(box(0.05, 0.95, 1.35, glass, 1.26, 2.25, cabZ + 0.05, false));
+  tractor.add(cabShell);
+
   tractor.add(box(0.55, 0.22, 0.08, chrome, -0.72, 1.18, cabZ + 1.16, false));
   tractor.add(box(0.55, 0.22, 0.08, chrome, 0.72, 1.18, cabZ + 1.16, false));
   tractor.add(box(0.38, 0.16, 0.1, mat(0xf2e6b0, { emissive: 0x665522, emissiveIntensity: 0.4 }), -0.85, 1.42, cabZ + 1.16, false));
@@ -124,62 +129,9 @@ export function createTruckVisual(): TruckVisual {
   rightMirrorAnchor.position.set(2.02, 2.28, cabZ + 0.92);
   tractor.add(leftMirrorAnchor, rightMirrorAnchor);
 
-  const dashMat = mat(0x1a1f26, { roughness: 0.85 });
-  const dashAccent = mat(0x252b34, { roughness: 0.75 });
-  const gaugeMat = mat(0x0a0c0e, { roughness: 0.3 });
-  const gaugeRim = mat(0x3a4048, { metalness: 0.4, roughness: 0.5 });
-  const needleMat = mat(0xd94530, { emissive: 0x661508, emissiveIntensity: 0.3 });
-  const ventMat = mat(0x1c2228, { roughness: 0.7 });
-
-  cabInterior.add(box(2.3, 0.08, 1.75, mat(0x252a31), 0, 1.52, cabZ + 0.08, false));
-  cabInterior.add(box(2.3, 0.42, 0.75, dashMat, 0, 1.75, cabZ + 0.72, false));
-  cabInterior.add(box(2.28, 0.14, 0.18, dashAccent, 0, 2.0, cabZ + 0.98, false));
-  cabInterior.add(box(2.26, 0.08, 0.5, dashMat, 0, 1.5, cabZ + 0.6, false));
-
-  const clusterBg = box(0.65, 0.35, 0.06, gaugeMat, -0.42, 1.88, cabZ + 0.88, false);
-  cabInterior.add(clusterBg);
-  cabInterior.add(box(0.68, 0.38, 0.02, gaugeRim, -0.42, 1.88, cabZ + 0.86, false));
-  const speedoRim = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.012, 8, 16), gaugeRim);
-  speedoRim.position.set(-0.52, 1.88, cabZ + 0.9);
-  cabInterior.add(speedoRim);
-  const speedoNeedle = box(0.008, 0.08, 0.008, needleMat, -0.52, 1.88, cabZ + 0.91, false);
-  speedoNeedle.rotation.z = 0.4;
-  cabInterior.add(speedoNeedle);
-  const tachoRim = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.01, 8, 14), gaugeRim);
-  tachoRim.position.set(-0.32, 1.88, cabZ + 0.9);
-  cabInterior.add(tachoRim);
-  const tachoNeedle = box(0.006, 0.065, 0.006, needleMat, -0.32, 1.88, cabZ + 0.91, false);
-  tachoNeedle.rotation.z = -0.3;
-  cabInterior.add(tachoNeedle);
-
-  for (let i = 0; i < 3; i++) {
-    const vent = box(0.12, 0.06, 0.04, ventMat, 0.1 + i * 0.16, 1.92, cabZ + 0.98, false);
-    cabInterior.add(vent);
-  }
-  cabInterior.add(box(0.35, 0.22, 0.08, dashAccent, 0.5, 1.72, cabZ + 0.9, false));
-
-  cabInterior.add(box(0.1, 1.38, 0.1, dark, -1.14, 2.22, cabZ + 1.02, false));
-  cabInterior.add(box(0.1, 1.38, 0.1, dark, 1.14, 2.22, cabZ + 1.02, false));
-  cabInterior.add(box(2.32, 0.1, 0.1, dark, 0, 2.88, cabZ + 1.02, false));
-  cabInterior.add(box(2.28, 0.06, 1.68, mat(0x28303a), 0, 2.9, cabZ, false));
-  cabInterior.add(box(0.08, 0.08, 1.4, dark, -1.08, 1.56, cabZ + 0.2, false));
-  cabInterior.add(box(0.08, 0.08, 1.4, dark, 1.08, 1.56, cabZ + 0.2, false));
-
-  const steerWheel = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.022, 10, 24), mat(0x1a1a1a, { roughness: 0.45 }));
-  const spokeH = box(0.38, 0.018, 0.018, mat(0x2a2a2a), 0, 0, 0, false);
-  const spokeV = box(0.018, 0.018, 0.32, mat(0x2a2a2a), 0, 0, 0, false);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.035, 12), chrome);
-  hub.rotation.x = Math.PI / 2;
-  const hubCap = new THREE.Mesh(new THREE.CircleGeometry(0.045, 12), mat(0x222222));
-  hubCap.position.z = 0.018;
-  steerWheel.add(rim, spokeH, spokeV, hub, hubCap);
-  const steerColumn = box(0.06, 0.06, 0.38, dark, 0, 0, -0.22, false);
-  steerWheel.add(steerColumn);
-  steerWheel.position.set(-0.42, 1.92, cabZ + 0.6);
-  steerWheel.rotation.x = -0.62;
-  cabInterior.add(steerWheel);
+  buildScaniaCabInterior(cabInterior, cabZ, chrome, dark);
   tractor.add(cabInterior);
+  const steerWheel = cabInterior.userData.steerWheel as THREE.Object3D;
 
   const frontWheels: THREE.Object3D[] = [];
   const rollingWheels: THREE.Object3D[] = [];
@@ -331,10 +283,146 @@ export function createTruckVisual(): TruckVisual {
     leftMirrorAnchor,
     rightMirrorAnchor,
     cabInterior,
+    cabShell,
     reverseLights,
     brakeLights,
     rigType,
   };
+}
+
+/** Scania-inspired LHD cab.
+ * Interior X is mirrored (+X = screen-left under lookAt(+Z)) so the camera can
+ * stay right-handed and the asphalt ground is not back-face culled.
+ */
+function buildScaniaCabInterior(
+  cabInterior: THREE.Group,
+  cabZ: number,
+  chrome: THREE.MeshStandardMaterial,
+  dark: THREE.MeshStandardMaterial,
+): void {
+  const upper = mat(0x5a4538, { roughness: 0.68 });
+  const lower = mat(0xdbc9a8, { roughness: 0.58 });
+  const lowerDeep = mat(0xc4b090, { roughness: 0.62 });
+  const dashTop = mat(0x4a3a30, { roughness: 0.55 });
+  const gaugeFace = mat(0x080a0e, { roughness: 0.2, emissive: 0x152030, emissiveIntensity: 0.4 });
+  const gaugeRim = mat(0xb0b8c0, { metalness: 0.7, roughness: 0.3 });
+  const needleMat = mat(0xff6038, { emissive: 0xff3010, emissiveIntensity: 1.1 });
+  const screenMat = mat(0x0a1824, { roughness: 0.18, emissive: 0x3a88b0, emissiveIntensity: 0.9 });
+  const ventMat = mat(0x4a4038, { roughness: 0.48 });
+  const silver = mat(0xd0d6dc, { metalness: 0.78, roughness: 0.28 });
+  const floorMat = mat(0x4a4038, { roughness: 0.85 });
+  const seatMat = mat(0x6a5a4c, { roughness: 0.58 });
+  const sx = 1; // +X is visual LEFT after lookAt(+Z)
+
+  cabInterior.add(box(2.45, 0.05, 1.9, floorMat, 0, 1.46, cabZ + 0.05, false));
+  cabInterior.add(box(2.45, 1.05, 0.05, upper, 0, 2.0, cabZ - 1.1, false));
+
+  cabInterior.add(box(2.4, 0.12, 0.45, lower, 0, 1.46, cabZ + 0.66, false));
+  cabInterior.add(box(2.38, 0.04, 0.55, lowerDeep, 0, 1.39, cabZ + 0.45, false));
+  cabInterior.add(box(2.35, 0.04, 0.18, dashTop, 0, 1.56, cabZ + 0.92, false));
+
+  // Compact lit cluster tucked behind the wheel (not a tall side wall)
+  const clusterX = 0.5 * sx;
+  const clusterY = 1.95;
+  const clusterZ = cabZ + 0.66;
+  cabInterior.add(box(0.62, 0.28, 0.1, dashTop, clusterX, clusterY, clusterZ, false));
+  cabInterior.add(box(0.54, 0.24, 0.03, gaugeFace, clusterX, clusterY, clusterZ + 0.06, false));
+  const dialGlow = mat(0x0c1218, { roughness: 0.22, emissive: 0x5eb8e0, emissiveIntensity: 1.15 });
+  for (const [dx, r] of [[-0.16, 0.11], [0.16, 0.095]] as const) {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(r, 0.015, 8, 22), gaugeRim);
+    rim.position.set(clusterX + dx * sx, clusterY, clusterZ + 0.1);
+    cabInterior.add(rim);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(r - 0.01, 22), dialGlow);
+    face.position.set(clusterX + dx * sx, clusterY, clusterZ + 0.09);
+    cabInterior.add(face);
+  }
+  const speedoNeedle = box(0.012, 0.09, 0.012, needleMat, clusterX - 0.16 * sx, clusterY, clusterZ + 0.11, false);
+  speedoNeedle.rotation.z = 0.5;
+  cabInterior.add(speedoNeedle);
+  const tachoNeedle = box(0.01, 0.075, 0.01, needleMat, clusterX + 0.16 * sx, clusterY, clusterZ + 0.11, false);
+  tachoNeedle.rotation.z = -0.28;
+  cabInterior.add(tachoNeedle);
+  cabInterior.add(box(0.16, 0.14, 0.02, screenMat, clusterX, clusterY, clusterZ + 0.1, false));
+
+  const centerConsole = new THREE.Group();
+  centerConsole.position.set(0.02 * sx, 1.5, cabZ + 0.52);
+  centerConsole.rotation.y = -0.32 * sx;
+  centerConsole.add(box(0.34, 0.36, 0.3, lower, 0, 0.06, 0, false));
+  centerConsole.add(box(0.28, 0.16, 0.03, screenMat, 0, 0.24, 0.13, false));
+  centerConsole.add(box(0.3, 0.022, 0.035, silver, 0, 0.14, 0.13, false));
+  for (let i = 0; i < 4; i++) {
+    centerConsole.add(box(0.05, 0.028, 0.028, dark, -0.09 + i * 0.065, 0.03, 0.11, false));
+  }
+  centerConsole.add(box(0.22, 0.035, 0.09, ventMat, 0, -0.08, 0.07, false));
+  centerConsole.add(box(0.08, 0.028, 0.08, silver, -0.07, -0.16, 0.03, false));
+  centerConsole.add(box(0.08, 0.028, 0.08, silver, 0.07, -0.16, 0.03, false));
+  cabInterior.add(centerConsole);
+
+  cabInterior.add(box(0.92, 0.12, 0.36, lower, -0.78 * sx, 1.52, cabZ + 0.76, false));
+  cabInterior.add(box(0.7, 0.055, 0.055, ventMat, -0.78 * sx, 1.64, cabZ + 0.95, false));
+  cabInterior.add(box(0.52, 0.09, 0.22, lowerDeep, -0.85 * sx, 1.44, cabZ + 0.6, false));
+  for (const vx of [-0.55, -1.05]) {
+    cabInterior.add(box(0.11, 0.055, 0.035, ventMat, vx * sx, 1.64, cabZ + 0.97, false));
+    cabInterior.add(box(0.13, 0.01, 0.01, silver, vx * sx, 1.68, cabZ + 0.99, false));
+  }
+
+  // Matching slim A-pillars + open side glass on both sides
+  const pillarX = 1.45;
+  for (const side of [-1, 1]) {
+    cabInterior.add(box(0.055, 1.0, 0.07, upper, side * pillarX, 2.4, cabZ + 1.1, false));
+    cabInterior.add(box(0.02, 0.72, 0.02, silver, side * (pillarX - 0.04), 2.35, cabZ + 1.1, false));
+    cabInterior.add(box(0.025, 0.9, 1.25, glassTint(), side * 1.52, 2.38, cabZ + 0.18, false));
+  }
+
+  cabInterior.add(box(2.4, 0.06, 0.36, upper, 0, 3.1, cabZ + 0.6, false));
+  cabInterior.add(box(2.35, 0.035, 1.25, mat(0x4a3a30, { roughness: 0.7 }), 0, 3.14, cabZ - 0.12, false));
+  cabInterior.add(box(0.26, 0.022, 0.11, dark, -0.12 * sx, 3.04, cabZ + 0.72, false));
+
+  cabInterior.add(box(0.36, 0.32, 0.3, seatMat, 0.48 * sx, 1.7, cabZ - 0.9, false));
+  cabInterior.add(box(0.36, 0.32, 0.3, seatMat, -0.48 * sx, 1.7, cabZ - 0.9, false));
+  cabInterior.add(box(0.36, 0.48, 0.06, seatMat, 0.48 * sx, 2.02, cabZ - 1.02, false));
+  cabInterior.add(box(0.36, 0.48, 0.06, seatMat, -0.48 * sx, 2.02, cabZ - 1.02, false));
+
+  const steerWheel = new THREE.Group();
+  const rimMat = mat(0x322820, { roughness: 0.35 });
+  const spokeMat = mat(0x5a5048, { roughness: 0.42 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.02, 10, 28), rimMat);
+  const spokeH = box(0.36, 0.015, 0.015, spokeMat, 0, 0, 0, false);
+  const spokeV = box(0.015, 0.015, 0.3, spokeMat, 0, 0, 0, false);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.03, 14), chrome);
+  hub.rotation.x = Math.PI / 2;
+  const hubCap = new THREE.Mesh(
+    new THREE.CircleGeometry(0.04, 14),
+    mat(0xdbc9a8, { metalness: 0.3, roughness: 0.4, emissive: 0x503820, emissiveIntensity: 0.2 }),
+  );
+  hubCap.position.z = 0.016;
+  const badge = new THREE.Mesh(new THREE.CircleGeometry(0.02, 12), mat(0x1a1a1a));
+  badge.position.z = 0.018;
+  steerWheel.add(rim, spokeH, spokeV, hub, hubCap, badge);
+  steerWheel.add(box(0.05, 0.05, 0.32, dark, 0, -0.012, -0.16, false));
+  steerWheel.position.set(0.5 * sx, 1.9, cabZ + 0.3);
+  // Face the driver (~50°) without going edge-on or clipping the dash
+  steerWheel.rotation.x = -0.85;
+  cabInterior.add(steerWheel);
+  cabInterior.userData.steerWheel = steerWheel;
+
+  const cabLight = new THREE.PointLight(0xffe6cc, 1.6, 5.0, 1.5);
+  cabLight.position.set(0.1 * sx, 2.4, cabZ + 0.2);
+  cabInterior.add(cabLight);
+  const dashLight = new THREE.PointLight(0x88ccee, 0.55, 2.2, 2);
+  dashLight.position.set(clusterX, clusterY + 0.05, clusterZ + 0.2);
+  cabInterior.add(dashLight);
+}
+
+function glassTint(): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color: 0x9ec4dc,
+    transparent: true,
+    opacity: 0.18,
+    roughness: 0.08,
+    metalness: 0.15,
+    depthWrite: false,
+  });
 }
 
 export function updateTruckVisual(visual: TruckVisual, state: RigState, distance: number, braking: boolean): void {
