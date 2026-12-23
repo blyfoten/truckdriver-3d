@@ -124,21 +124,60 @@ export function createTruckVisual(): TruckVisual {
   rightMirrorAnchor.position.set(2.02, 2.28, cabZ + 0.92);
   tractor.add(leftMirrorAnchor, rightMirrorAnchor);
 
-  cabInterior.add(box(2.15, 0.08, 1.55, mat(0x2c3138), 0, 1.58, cabZ - 0.05, false));
-  cabInterior.add(box(2.15, 0.48, 0.38, mat(0x252a31), 0, 1.78, cabZ + 0.78, false));
-  cabInterior.add(box(0.09, 1.25, 0.09, dark, -1.12, 2.22, cabZ + 1.05, false));
-  cabInterior.add(box(0.09, 1.25, 0.09, dark, 1.12, 2.22, cabZ + 1.05, false));
-  cabInterior.add(box(2.2, 0.06, 1.7, mat(0x30363e), 0, 2.9, cabZ, false));
+  const dashMat = mat(0x1a1f26, { roughness: 0.85 });
+  const dashAccent = mat(0x252b34, { roughness: 0.75 });
+  const gaugeMat = mat(0x0a0c0e, { roughness: 0.3 });
+  const gaugeRim = mat(0x3a4048, { metalness: 0.4, roughness: 0.5 });
+  const needleMat = mat(0xd94530, { emissive: 0x661508, emissiveIntensity: 0.3 });
+  const ventMat = mat(0x1c2228, { roughness: 0.7 });
+
+  cabInterior.add(box(2.3, 0.08, 1.75, mat(0x252a31), 0, 1.52, cabZ + 0.08, false));
+  cabInterior.add(box(2.3, 0.42, 0.75, dashMat, 0, 1.75, cabZ + 0.72, false));
+  cabInterior.add(box(2.28, 0.14, 0.18, dashAccent, 0, 2.0, cabZ + 0.98, false));
+  cabInterior.add(box(2.26, 0.08, 0.5, dashMat, 0, 1.5, cabZ + 0.6, false));
+
+  const clusterBg = box(0.65, 0.35, 0.06, gaugeMat, -0.42, 1.88, cabZ + 0.88, false);
+  cabInterior.add(clusterBg);
+  cabInterior.add(box(0.68, 0.38, 0.02, gaugeRim, -0.42, 1.88, cabZ + 0.86, false));
+  const speedoRim = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.012, 8, 16), gaugeRim);
+  speedoRim.position.set(-0.52, 1.88, cabZ + 0.9);
+  cabInterior.add(speedoRim);
+  const speedoNeedle = box(0.008, 0.08, 0.008, needleMat, -0.52, 1.88, cabZ + 0.91, false);
+  speedoNeedle.rotation.z = 0.4;
+  cabInterior.add(speedoNeedle);
+  const tachoRim = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.01, 8, 14), gaugeRim);
+  tachoRim.position.set(-0.32, 1.88, cabZ + 0.9);
+  cabInterior.add(tachoRim);
+  const tachoNeedle = box(0.006, 0.065, 0.006, needleMat, -0.32, 1.88, cabZ + 0.91, false);
+  tachoNeedle.rotation.z = -0.3;
+  cabInterior.add(tachoNeedle);
+
+  for (let i = 0; i < 3; i++) {
+    const vent = box(0.12, 0.06, 0.04, ventMat, 0.1 + i * 0.16, 1.92, cabZ + 0.98, false);
+    cabInterior.add(vent);
+  }
+  cabInterior.add(box(0.35, 0.22, 0.08, dashAccent, 0.5, 1.72, cabZ + 0.9, false));
+
+  cabInterior.add(box(0.1, 1.38, 0.1, dark, -1.14, 2.22, cabZ + 1.02, false));
+  cabInterior.add(box(0.1, 1.38, 0.1, dark, 1.14, 2.22, cabZ + 1.02, false));
+  cabInterior.add(box(2.32, 0.1, 0.1, dark, 0, 2.88, cabZ + 1.02, false));
+  cabInterior.add(box(2.28, 0.06, 1.68, mat(0x28303a), 0, 2.9, cabZ, false));
+  cabInterior.add(box(0.08, 0.08, 1.4, dark, -1.08, 1.56, cabZ + 0.2, false));
+  cabInterior.add(box(0.08, 0.08, 1.4, dark, 1.08, 1.56, cabZ + 0.2, false));
 
   const steerWheel = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 8, 20), mat(0x1a1a1a, { roughness: 0.5 }));
-  const spoke1 = box(0.04, 0.02, 0.44, mat(0x333333), 0, 0, 0, false);
-  const spoke2 = box(0.44, 0.02, 0.04, mat(0x333333), 0, 0, 0, false);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.045, 12), chrome);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.022, 10, 24), mat(0x1a1a1a, { roughness: 0.45 }));
+  const spokeH = box(0.38, 0.018, 0.018, mat(0x2a2a2a), 0, 0, 0, false);
+  const spokeV = box(0.018, 0.018, 0.32, mat(0x2a2a2a), 0, 0, 0, false);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.035, 12), chrome);
   hub.rotation.x = Math.PI / 2;
-  steerWheel.add(rim, spoke1, spoke2, hub);
-  steerWheel.position.set(-0.42, 1.92, cabZ + 0.48);
-  steerWheel.rotation.x = 0.62;
+  const hubCap = new THREE.Mesh(new THREE.CircleGeometry(0.045, 12), mat(0x222222));
+  hubCap.position.z = 0.018;
+  steerWheel.add(rim, spokeH, spokeV, hub, hubCap);
+  const steerColumn = box(0.06, 0.06, 0.38, dark, 0, 0, -0.22, false);
+  steerWheel.add(steerColumn);
+  steerWheel.position.set(-0.42, 1.92, cabZ + 0.6);
+  steerWheel.rotation.x = -0.62;
   cabInterior.add(steerWheel);
   tractor.add(cabInterior);
 

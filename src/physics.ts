@@ -228,7 +228,7 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
 
 function stepKinematics(state: RigState, dt: number): void {
   const v = state.speed;
-  const headingRate = (v * Math.tan(state.steer)) / TRACTOR.wheelbase;
+  const headingRate = -(v * Math.tan(state.steer)) / TRACTOR.wheelbase;
   const f = headingForward(state.heading);
 
   const hitchVx =

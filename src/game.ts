@@ -519,14 +519,15 @@ export class Game {
     const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
     this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
 
-    const eyeF = TRACTOR.wheelbase - 0.65;
-    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF;
-    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF;
-    this.cabCam.position.set(cabX, 2.38, cabZ);
+    const eyeF = TRACTOR.wheelbase - 1.0;
+    const rightOffset = 0.18;
+    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * rightOffset;
+    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * rightOffset;
+    this.cabCam.position.set(cabX, 2.22, cabZ);
     const yaw = this.rig.heading + this.lookYaw;
     this.cabCam.lookAt(
       cabX + Math.sin(yaw) * 14,
-      1.15,
+      1.55,
       cabZ + Math.cos(yaw) * 14,
     );
 
