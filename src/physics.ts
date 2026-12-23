@@ -228,9 +228,9 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
 
 function stepKinematics(state: RigState, dt: number): void {
   const v = state.speed;
-  // Positive steer (D / swipe right) → positive headingRate → turn toward +X
-  // (driver's right / clockwise from above). Matches front-wheel visual yaw.
-  const headingRate = (v * Math.tan(state.steer)) / TRACTOR.wheelbase;
+  // Positive steer (D / swipe right) → negative headingRate → clockwise from above
+  // (driver's right). Negated so A+W swings the nose counter-clockwise.
+  const headingRate = -(v * Math.tan(state.steer)) / TRACTOR.wheelbase;
   const f = headingForward(state.heading);
 
   const hitchVx =
@@ -258,7 +258,8 @@ function stepKinematics(state: RigState, dt: number): void {
 
 function stepDollyKinematics(state: RigState, dt: number): void {
   const v = state.speed;
-  const headingRate = (v * Math.tan(state.steer)) / TRACTOR.wheelbase;
+  // Same sign as stepKinematics: positive steer (D) → clockwise from above.
+  const headingRate = -(v * Math.tan(state.steer)) / TRACTOR.wheelbase;
   const f = headingForward(state.heading);
 
   const hitchVx =

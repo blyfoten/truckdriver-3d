@@ -360,9 +360,10 @@ export function updateTruckVisual(visual: TruckVisual, state: RigState, distance
 
   // Steering wheel: unchanged — positive steer rotates clockwise (right) from the driver.
   visual.steerWheel.rotation.z = -state.steer * 7.5;
-  // Front tires: +steer yaws local +Z (rolling forward) toward +X = driver's right.
+  // Front tires: invert yaw so wheels point the same way the truck turns
+  // (A / left → counter-clockwise from above; D / right → clockwise).
   for (const w of visual.frontWheels) {
-    w.rotation.y = state.steer;
+    w.rotation.y = -state.steer;
   }
   const spin = distance / 0.52;
   for (const w of visual.rollingWheels) {
