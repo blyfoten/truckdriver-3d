@@ -1,5 +1,5 @@
 import { clamp, headingForward, wrapAngle } from "./math";
-import type { Gear, RigState } from "./types";
+import type { Gear, RigState, RigType } from "./types";
 
 export const TRACTOR = {
   wheelbase: 3.75,
@@ -25,8 +25,17 @@ export const TRAILER = {
   height: 4.02,
 };
 
+export const DOLLY = {
+  drawbarLength: 2.8,
+  width: 2.4,
+  axleLength: 0.6,
+  trailerLength: 7.5,
+  trailerRearOverhang: 2.2,
+};
+
 export const JACKKNIFE_LIMIT = (83 * Math.PI) / 180;
 export const JACKKNIFE_WARN = (62 * Math.PI) / 180;
+export const DOLLY_JACKKNIFE_LIMIT = (75 * Math.PI) / 180;
 
 export function tractorLength(): number {
   return TRACTOR.rearOverhang + TRACTOR.wheelbase + TRACTOR.frontOverhang;
@@ -34,6 +43,10 @@ export function tractorLength(): number {
 
 export function trailerLength(): number {
   return TRAILER.kingpinToFront + TRAILER.kingpinToRear;
+}
+
+export function dollyTotalLength(): number {
+  return DOLLY.drawbarLength + DOLLY.trailerLength + DOLLY.trailerRearOverhang;
 }
 
 export function hitchPosition(state: RigState): { x: number; z: number } {
@@ -44,7 +57,28 @@ export function hitchPosition(state: RigState): { x: number; z: number } {
   };
 }
 
+export function dollyAxlePosition(state: RigState): { x: number; z: number } {
+  const hitch = hitchPosition(state);
+  const f = headingForward(state.dollyHeading);
+  return {
+    x: hitch.x - f.x * DOLLY.drawbarLength,
+    z: hitch.z - f.z * DOLLY.drawbarLength,
+  };
+}
+
+export function dollyKingpinPosition(state: RigState): { x: number; z: number } {
+  return dollyAxlePosition(state);
+}
+
 export function trailerAxle(state: RigState): { x: number; z: number } {
+  if (state.rigType === "dolly") {
+    const kingpin = dollyKingpinPosition(state);
+    const f = headingForward(state.trailerHeading);
+    return {
+      x: kingpin.x - f.x * DOLLY.trailerLength,
+      z: kingpin.z - f.z * DOLLY.trailerLength,
+    };
+  }
   const hitch = hitchPosition(state);
   const f = headingForward(state.trailerHeading);
   return {
@@ -54,6 +88,15 @@ export function trailerAxle(state: RigState): { x: number; z: number } {
 }
 
 export function trailerRear(state: RigState): { x: number; z: number } {
+  if (state.rigType === "dolly") {
+    const kingpin = dollyKingpinPosition(state);
+    const f = headingForward(state.trailerHeading);
+    const rearOffset = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    return {
+      x: kingpin.x - f.x * rearOffset,
+      z: kingpin.z - f.z * rearOffset,
+    };
+  }
   const hitch = hitchPosition(state);
   const f = headingForward(state.trailerHeading);
   return {
@@ -68,7 +111,21 @@ export function tractorCenter(state: RigState): { x: number; z: number } {
   return { x: state.x + f.x * offset, z: state.z + f.z * offset };
 }
 
+export function dollyCenter(state: RigState): { x: number; z: number } {
+  const hitch = hitchPosition(state);
+  const f = headingForward(state.dollyHeading);
+  const offset = DOLLY.drawbarLength * 0.5;
+  return { x: hitch.x - f.x * offset, z: hitch.z - f.z * offset };
+}
+
 export function trailerCenter(state: RigState): { x: number; z: number } {
+  if (state.rigType === "dolly") {
+    const kingpin = dollyKingpinPosition(state);
+    const f = headingForward(state.trailerHeading);
+    const len = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    const offset = len * 0.5;
+    return { x: kingpin.x - f.x * offset, z: kingpin.z - f.z * offset };
+  }
   const hitch = hitchPosition(state);
   const f = headingForward(state.trailerHeading);
   const offset = trailerLength() * 0.5 - TRAILER.kingpinToFront;
@@ -76,18 +133,27 @@ export function trailerCenter(state: RigState): { x: number; z: number } {
 }
 
 export function articulation(state: RigState): number {
+  if (state.rigType === "dolly") {
+    return wrapAngle(state.dollyHeading - state.trailerHeading);
+  }
   return wrapAngle(state.heading - state.trailerHeading);
 }
 
-export function createRig(x: number, z: number, heading: number, trailerHeading: number): RigState {
+export function dollyArticulation(state: RigState): number {
+  return wrapAngle(state.heading - state.dollyHeading);
+}
+
+export function createRig(x: number, z: number, heading: number, trailerHeading: number, rigType: RigType = "semitrailer"): RigState {
   return {
     x,
     z,
     heading,
     trailerHeading,
+    dollyHeading: rigType === "dolly" ? heading : trailerHeading,
     steer: 0,
     speed: 0,
     gear: "D",
+    rigType,
   };
 }
 
@@ -148,10 +214,14 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
 
   if (input.handbrake && Math.abs(next.speed) < 0.35) next.speed = 0;
 
-  const steps = 3;
+  const steps = 4;
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {
-    stepKinematics(next, h);
+    if (next.rigType === "dolly") {
+      stepDollyKinematics(next, h);
+    } else {
+      stepKinematics(next, h);
+    }
   }
   return next;
 }
@@ -174,11 +244,55 @@ function stepKinematics(state: RigState, dt: number): void {
   state.z += v * f.z * dt;
   state.heading = wrapAngle(state.heading + headingRate * dt);
   state.trailerHeading = wrapAngle(state.trailerHeading + trailerRate * dt);
+  state.dollyHeading = state.trailerHeading;
 
   const art = wrapAngle(state.heading - state.trailerHeading);
   if (Math.abs(art) > JACKKNIFE_LIMIT) {
     state.trailerHeading = wrapAngle(state.heading - Math.sign(art) * JACKKNIFE_LIMIT);
+    state.dollyHeading = state.trailerHeading;
     if (Math.abs(v) > 0.15) state.speed *= 0.35;
+  }
+}
+
+function stepDollyKinematics(state: RigState, dt: number): void {
+  const v = state.speed;
+  const headingRate = (v * Math.tan(state.steer)) / TRACTOR.wheelbase;
+  const f = headingForward(state.heading);
+
+  const hitchVx =
+    v * f.x + TRACTOR.hitchOffset * headingRate * Math.cos(state.heading);
+  const hitchVz =
+    v * f.z - TRACTOR.hitchOffset * headingRate * Math.sin(state.heading);
+
+  const dollyRate =
+    (hitchVx * Math.cos(state.dollyHeading) - hitchVz * Math.sin(state.dollyHeading)) /
+    DOLLY.drawbarLength;
+
+  const dollyAxleVx =
+    hitchVx - DOLLY.drawbarLength * dollyRate * Math.cos(state.dollyHeading);
+  const dollyAxleVz =
+    hitchVz + DOLLY.drawbarLength * dollyRate * Math.sin(state.dollyHeading);
+
+  const trailerRate =
+    (dollyAxleVx * Math.cos(state.trailerHeading) - dollyAxleVz * Math.sin(state.trailerHeading)) /
+    DOLLY.trailerLength;
+
+  state.x += v * f.x * dt;
+  state.z += v * f.z * dt;
+  state.heading = wrapAngle(state.heading + headingRate * dt);
+  state.dollyHeading = wrapAngle(state.dollyHeading + dollyRate * dt);
+  state.trailerHeading = wrapAngle(state.trailerHeading + trailerRate * dt);
+
+  const dollyArt = wrapAngle(state.heading - state.dollyHeading);
+  if (Math.abs(dollyArt) > DOLLY_JACKKNIFE_LIMIT) {
+    state.dollyHeading = wrapAngle(state.heading - Math.sign(dollyArt) * DOLLY_JACKKNIFE_LIMIT);
+    if (Math.abs(v) > 0.15) state.speed *= 0.5;
+  }
+
+  const trailerArt = wrapAngle(state.dollyHeading - state.trailerHeading);
+  if (Math.abs(trailerArt) > JACKKNIFE_LIMIT) {
+    state.trailerHeading = wrapAngle(state.dollyHeading - Math.sign(trailerArt) * JACKKNIFE_LIMIT);
+    if (Math.abs(v) > 0.15) state.speed *= 0.5;
   }
 }
 

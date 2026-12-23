@@ -82,14 +82,18 @@ export interface LevelDef {
   guides: Array<{ x: number; z: number; heading: number; length: number; width: number }>;
 }
 
+export type RigType = "semitrailer" | "dolly";
+
 export interface RigState {
   x: number;
   z: number;
   heading: number;
   trailerHeading: number;
+  dollyHeading: number;
   steer: number;
   speed: number;
   gear: Gear;
+  rigType: RigType;
 }
 
 export interface ScoreState {

@@ -50,8 +50,8 @@ export class Game {
   private truck: TruckVisual;
   private yard: YardBuild | null = null;
   private level: LevelDef = LEVELS[0];
-  private rig: RigState = createRig(0, 0, 0, 0);
-  private prevRig: RigState = createRig(0, 0, 0, 0);
+  private rig: RigState = createRig(0, 0, 0, 0, "semitrailer");
+  private prevRig: RigState = createRig(0, 0, 0, 0, "semitrailer");
   private score: ScoreState = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
   private phase: GamePhase = "menu";
   private cameraMode: CameraMode = "cab";
@@ -126,6 +126,7 @@ export class Game {
       LEVELS[0].spawn.z,
       LEVELS[0].spawn.heading,
       LEVELS[0].spawn.trailerHeading,
+      this.rigConfig.rigType,
     );
     updateTruckVisual(this.truck, this.rig, 0, false);
     this.showMenu();
@@ -211,9 +212,18 @@ export class Game {
     bindSlider("#rig-axle", "trailerAxleLength");
     bindSlider("#rig-overhang", "trailerRearOverhang");
     bindSlider("#rig-steer", "maxSteerDeg");
+    bindSlider("#rig-drawbar", "drawbarLength");
+    bindSlider("#rig-dolly-trailer", "dollyTrailerLength");
+    bindSlider("#rig-dolly-overhang", "dollyTrailerOverhang");
     this.root.querySelector<HTMLInputElement>("#rig-tracks")?.addEventListener("change", (event) => {
       const checked = (event.target as HTMLInputElement).checked;
       this.applyEditorConfig({ ...this.rigConfig, tireTracks: checked });
+    });
+    this.root.querySelector<HTMLInputElement>("#rig-type-semi")?.addEventListener("change", () => {
+      this.applyEditorConfig({ ...this.rigConfig, rigType: "semitrailer" });
+    });
+    this.root.querySelector<HTMLInputElement>("#rig-type-dolly")?.addEventListener("change", () => {
+      this.applyEditorConfig({ ...this.rigConfig, rigType: "dolly" });
     });
     this.root.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -265,6 +275,7 @@ export class Game {
       this.level.spawn.z,
       this.level.spawn.heading,
       this.level.spawn.trailerHeading,
+      this.rigConfig.rigType,
     );
     this.prevRig = { ...this.rig };
     this.score = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
@@ -294,7 +305,7 @@ export class Game {
     this.editorGround.visible = true;
     this.marks.group.visible = true;
     this.tracks.group.visible = false;
-    this.rig = createRig(0, 1.5, 0, 0);
+    this.rig = createRig(0, 1.5, 0, 0, this.rigConfig.rigType);
     this.rebuildTruck();
     this.syncEditorUi();
     this.marks.rebuild(this.rigConfig);
@@ -330,7 +341,7 @@ export class Game {
     saveRigConfig(this.rigConfig);
     this.tracks.enabled = this.rigConfig.tireTracks;
     this.rebuildTruck();
-    this.rig = createRig(0, 1.5, 0, 0);
+    this.rig = createRig(0, 1.5, 0, 0, this.rigConfig.rigType);
     updateTruckVisual(this.truck, this.rig, 0, false);
     this.marks.rebuild(this.rigConfig);
     this.syncEditorUi();
@@ -342,13 +353,24 @@ export class Game {
     setInput("#rig-axle", this.rigConfig.trailerAxleLength);
     setInput("#rig-overhang", this.rigConfig.trailerRearOverhang);
     setInput("#rig-steer", this.rigConfig.maxSteerDeg);
+    setInput("#rig-drawbar", this.rigConfig.drawbarLength);
+    setInput("#rig-dolly-trailer", this.rigConfig.dollyTrailerLength);
+    setInput("#rig-dolly-overhang", this.rigConfig.dollyTrailerOverhang);
     setText("#val-wheelbase", `${this.rigConfig.wheelbase.toFixed(2)} m`);
     setText("#val-hitch", `${this.rigConfig.hitchFromRearAxle.toFixed(2)} m`);
     setText("#val-axle", `${this.rigConfig.trailerAxleLength.toFixed(2)} m`);
     setText("#val-overhang", `${this.rigConfig.trailerRearOverhang.toFixed(2)} m`);
     setText("#val-steer", `${this.rigConfig.maxSteerDeg.toFixed(0)}°`);
+    setText("#val-drawbar", `${this.rigConfig.drawbarLength.toFixed(2)} m`);
+    setText("#val-dolly-trailer", `${this.rigConfig.dollyTrailerLength.toFixed(2)} m`);
+    setText("#val-dolly-overhang", `${this.rigConfig.dollyTrailerOverhang.toFixed(2)} m`);
     const tracks = this.root.querySelector<HTMLInputElement>("#rig-tracks");
     if (tracks) tracks.checked = this.rigConfig.tireTracks;
+    const semiRadio = this.root.querySelector<HTMLInputElement>("#rig-type-semi");
+    const dollyRadio = this.root.querySelector<HTMLInputElement>("#rig-type-dolly");
+    if (semiRadio) semiRadio.checked = this.rigConfig.rigType === "semitrailer";
+    if (dollyRadio) dollyRadio.checked = this.rigConfig.rigType === "dolly";
+    this.root.classList.toggle("dolly-mode", this.rigConfig.rigType === "dolly");
   }
 
   private buildEditorGround(): void {
@@ -497,14 +519,14 @@ export class Game {
     const targetLook = this.cameraMode === "cab" ? clamp(look, -1, 1) * 0.95 : 0;
     this.lookYaw = damp(this.lookYaw, targetLook, 8, dt);
 
-    const eyeF = TRACTOR.wheelbase - 0.42;
-    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF - Math.cos(this.rig.heading) * 0.42;
-    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF + Math.sin(this.rig.heading) * 0.42;
-    this.cabCam.position.set(cabX, 2.42, cabZ);
+    const eyeF = TRACTOR.wheelbase - 0.65;
+    const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF;
+    const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF;
+    this.cabCam.position.set(cabX, 2.38, cabZ);
     const yaw = this.rig.heading + this.lookYaw;
     this.cabCam.lookAt(
       cabX + Math.sin(yaw) * 14,
-      0.85,
+      1.15,
       cabZ + Math.cos(yaw) * 14,
     );
 
@@ -704,13 +726,16 @@ function shellHtml(): string {
     <div class="mirrors-caption cab-only"><span>Vänster spegel</span><span>Höger spegel</span></div>
     <div class="touch">
       <div class="steer-pad" data-steer>
-        <span>Styr</span>
-        <i></i>
+        <div class="wheel-indicator"></div>
+        <span class="steer-label">Styr</span>
       </div>
-      <div class="pedals">
-        <button data-reverse>Back</button>
-        <button data-brake>Broms</button>
-        <button data-gas>Gas</button>
+      <div class="drive-pad" data-drive>
+        <div class="drive-zones">
+          <span>Fram</span>
+          <span>Back</span>
+        </div>
+        <div class="drive-indicator"></div>
+        <span class="drive-label">Gas</span>
       </div>
     </div>
     <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart</p>
@@ -731,11 +756,28 @@ function shellHtml(): string {
         <div class="preset-row">
           ${PRESETS.map((preset) => `<button data-preset="${preset.id}">${preset.name}</button>`).join("")}
         </div>
+        <div class="rig-type-toggle">
+          <label>
+            <input type="radio" name="rig-type" value="semitrailer" id="rig-type-semi" />
+            <span>Semitrailer / enkelled</span>
+          </label>
+          <label>
+            <input type="radio" name="rig-type" value="dolly" id="rig-type-dolly" />
+            <span>Släp med dolly (2 leder)</span>
+          </label>
+        </div>
         ${sliderHtml("rig-wheelbase", "Axelavstånd lastbil", RIG_LIMITS.wheelbase)}
         ${sliderHtml("rig-hitch", "Kopplingspunkt / överhäng", RIG_LIMITS.hitchFromRearAxle)}
         <p class="editor-note">Negativt = vändskiva framför bakaxeln. Positivt = dragstång bakom bakaxeln.</p>
-        ${sliderHtml("rig-axle", "Dragets / släpets längd", RIG_LIMITS.trailerAxleLength)}
-        ${sliderHtml("rig-overhang", "Släpets bakre överhäng", RIG_LIMITS.trailerRearOverhang)}
+        <div class="semi-only-sliders">
+          ${sliderHtml("rig-axle", "Dragets / släpets längd", RIG_LIMITS.trailerAxleLength)}
+          ${sliderHtml("rig-overhang", "Släpets bakre överhäng", RIG_LIMITS.trailerRearOverhang)}
+        </div>
+        <div class="dolly-only-sliders">
+          ${sliderHtml("rig-drawbar", "Dragstångslängd", RIG_LIMITS.drawbarLength)}
+          ${sliderHtml("rig-dolly-trailer", "Släpets axelavstånd", RIG_LIMITS.dollyTrailerLength)}
+          ${sliderHtml("rig-dolly-overhang", "Släpets bakre överhäng", RIG_LIMITS.dollyTrailerOverhang)}
+        </div>
         ${sliderHtml("rig-steer", "Max styrvinkel", RIG_LIMITS.maxSteerDeg)}
         <label class="tracks-toggle"><input id="rig-tracks" type="checkbox" /> Däckspår på asfalten</label>
         <div class="complete-actions">

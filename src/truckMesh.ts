@@ -1,20 +1,24 @@
 import * as THREE from "three";
-import { TRACTOR, TRAILER } from "./physics";
+import { TRACTOR, TRAILER, DOLLY, dollyKingpinPosition, hitchPosition } from "./physics";
 import { trailerSideTexture } from "./textures";
-import type { RigState } from "./types";
+import type { RigState, RigType } from "./types";
+import { loadRigConfig } from "./rigConfig";
 
 export interface TruckVisual {
   root: THREE.Group;
   tractor: THREE.Group;
   trailer: THREE.Group;
+  dolly: THREE.Group;
   steerWheel: THREE.Object3D;
   frontWheels: THREE.Object3D[];
   rollingWheels: THREE.Object3D[];
+  dollyWheels: THREE.Object3D[];
   leftMirrorAnchor: THREE.Object3D;
   rightMirrorAnchor: THREE.Object3D;
   cabInterior: THREE.Group;
   reverseLights: THREE.Mesh[];
   brakeLights: THREE.Mesh[];
+  rigType: RigType;
 }
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -61,11 +65,15 @@ function wheel(radius: number, width: number): THREE.Group {
 }
 
 export function createTruckVisual(): TruckVisual {
+  const rigConfig = loadRigConfig();
+  const rigType = rigConfig.rigType;
+
   const root = new THREE.Group();
   const tractor = new THREE.Group();
   const trailer = new THREE.Group();
+  const dolly = new THREE.Group();
   const cabInterior = new THREE.Group();
-  root.add(tractor, trailer);
+  root.add(tractor, trailer, dolly);
 
   const cabPaint = mat(0x1b4f7a, { metalness: 0.35, roughness: 0.42 });
   const dark = mat(0x1c2128, { roughness: 0.7 });
@@ -124,12 +132,13 @@ export function createTruckVisual(): TruckVisual {
 
   const steerWheel = new THREE.Group();
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.23, 0.025, 8, 20), mat(0x1a1a1a, { roughness: 0.5 }));
-  const spoke = box(0.04, 0.02, 0.4, mat(0x333333), 0, 0, 0, false);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.04, 10), chrome);
+  const spoke1 = box(0.04, 0.02, 0.44, mat(0x333333), 0, 0, 0, false);
+  const spoke2 = box(0.44, 0.02, 0.04, mat(0x333333), 0, 0, 0, false);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.045, 12), chrome);
   hub.rotation.x = Math.PI / 2;
-  steerWheel.add(rim, spoke, hub);
-  steerWheel.position.set(-0.42, 1.98, cabZ + 0.52);
-  steerWheel.rotation.x = -0.55;
+  steerWheel.add(rim, spoke1, spoke2, hub);
+  steerWheel.position.set(-0.42, 1.92, cabZ + 0.48);
+  steerWheel.rotation.x = 0.62;
   cabInterior.add(steerWheel);
   tractor.add(cabInterior);
 
@@ -158,60 +167,113 @@ export function createTruckVisual(): TruckVisual {
     metalness: 0.12,
   });
   const trailerDark = mat(0x3a424c);
-  const trailerLen = TRAILER.kingpinToFront + TRAILER.kingpinToRear;
-  const trailerCenterZ = -(TRAILER.kingpinToRear - TRAILER.kingpinToFront) * 0.5;
-
-  const trailerH = TRACTOR.hitchOffset < -0.05 ? 2.55 : 3.55;
-  trailer.add(box(2.5, trailerH, trailerLen, trailerPaint, 0, 0.7 + trailerH * 0.5, trailerCenterZ));
-  trailer.add(box(2.52, 0.18, trailerLen, trailerDark, 0, 0.62, trailerCenterZ));
-  trailer.add(box(2.3, 0.12, 0.12, chrome, 0, 0.48, -TRAILER.kingpinToRear + 0.2));
-  trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), -0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
-  trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), 0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
-
   const reverseLights: THREE.Mesh[] = [];
   const brakeLights: THREE.Mesh[] = [];
-  const revL = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), -0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
-  const revR = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), 0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
-  const brL = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), -0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
-  const brR = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), 0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
-  trailer.add(revL, revR, brL, brR);
-  reverseLights.push(revL, revR);
-  brakeLights.push(brL, brR);
+  const dollyWheels: THREE.Object3D[] = [];
 
-  const legZ = -Math.min(1.6, TRAILER.kingpinToAxle * 0.28);
-  trailer.add(box(0.12, 0.7, 0.12, rubber, -0.7, 0.4, legZ));
-  trailer.add(box(0.12, 0.7, 0.12, rubber, 0.7, 0.4, legZ));
+  if (rigType === "dolly") {
+    dolly.add(box(0.18, 0.14, DOLLY.drawbarLength, chrome, 0, 0.72, -DOLLY.drawbarLength * 0.5));
+    dolly.add(box(0.14, 0.12, 0.12, dark, 0, 0.72, 0));
+    dolly.add(box(2.2, 0.12, 0.65, chassis, 0, 0.58, -DOLLY.drawbarLength));
+    dolly.add(box(0.32, 0.18, 0.32, dark, 0, 0.72, -DOLLY.drawbarLength));
 
-  if (TRACTOR.hitchOffset < -0.05) {
-    const drawbarLen = Math.abs(TRACTOR.hitchOffset) + 0.55;
-    tractor.add(box(0.22, 0.16, drawbarLen, chrome, 0, 0.78, TRACTOR.hitchOffset * 0.45));
-    tractor.add(box(0.36, 0.22, 0.36, dark, 0, 0.82, TRACTOR.hitchOffset));
-    trailer.add(box(0.18, 0.14, 1.1, chrome, 0, 0.78, 0.35));
+    const dollyWheelL = wheel(0.42, 0.28);
+    const dollyWheelR = wheel(0.42, 0.28);
+    dollyWheelL.position.set(-1.0, 0.42, -DOLLY.drawbarLength);
+    dollyWheelR.position.set(1.0, 0.42, -DOLLY.drawbarLength);
+    dolly.add(dollyWheelL, dollyWheelR);
+    dollyWheels.push(dollyWheelL, dollyWheelR);
+
+    const dollyTrailerLen = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    const dollyTrailerCenterZ = -dollyTrailerLen * 0.5;
+    const dollyTrailerH = 3.45;
+    trailer.add(box(2.5, dollyTrailerH, dollyTrailerLen, trailerPaint, 0, 0.7 + dollyTrailerH * 0.5, dollyTrailerCenterZ));
+    trailer.add(box(2.52, 0.18, dollyTrailerLen, trailerDark, 0, 0.62, dollyTrailerCenterZ));
+    trailer.add(box(2.3, 0.12, 0.12, chrome, 0, 0.48, -dollyTrailerLen + 0.2));
+    trailer.add(box(0.18, 0.14, 0.9, chrome, 0, 0.72, 0.3));
+    trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), -0.7, 1.15, -dollyTrailerLen - 0.02, false));
+    trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), 0.7, 1.15, -dollyTrailerLen - 0.02, false));
+
+    const revL = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), -0.95, 1.05, -dollyTrailerLen - 0.03, false);
+    const revR = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), 0.95, 1.05, -dollyTrailerLen - 0.03, false);
+    const brL = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), -0.62, 1.05, -dollyTrailerLen - 0.03, false);
+    const brR = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), 0.62, 1.05, -dollyTrailerLen - 0.03, false);
+    trailer.add(revL, revR, brL, brR);
+    reverseLights.push(revL, revR);
+    brakeLights.push(brL, brR);
+
+    const trailerAxleCount = DOLLY.trailerLength > 6.0 ? 3 : DOLLY.trailerLength > 4.2 ? 2 : 1;
+    for (let i = 0; i < trailerAxleCount; i++) {
+      const z = -DOLLY.trailerLength + i * 1.25;
+      const rl = wheel(0.5, 0.34);
+      const rr = wheel(0.5, 0.34);
+      rl.position.set(-1.12, 0.5, z);
+      rr.position.set(1.12, 0.5, z);
+      trailer.add(rl, rr);
+      rollingWheels.push(rl, rr);
+    }
+
+    tractor.add(box(0.55, 0.18, 0.7, dark, 0, 1.15, TRACTOR.hitchOffset));
+    tractor.add(box(0.22, 0.14, 0.4, chrome, 0, 0.78, TRACTOR.hitchOffset - 0.2));
+  } else {
+    const trailerLen = TRAILER.kingpinToFront + TRAILER.kingpinToRear;
+    const trailerCenterZ = -(TRAILER.kingpinToRear - TRAILER.kingpinToFront) * 0.5;
+
+    const trailerH = TRACTOR.hitchOffset < -0.05 ? 2.55 : 3.55;
+    trailer.add(box(2.5, trailerH, trailerLen, trailerPaint, 0, 0.7 + trailerH * 0.5, trailerCenterZ));
+    trailer.add(box(2.52, 0.18, trailerLen, trailerDark, 0, 0.62, trailerCenterZ));
+    trailer.add(box(2.3, 0.12, 0.12, chrome, 0, 0.48, -TRAILER.kingpinToRear + 0.2));
+    trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), -0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
+    trailer.add(box(0.9, 0.7, 0.08, mat(0x8b1e1e, { emissive: 0x330808, emissiveIntensity: 0.3 }), 0.7, 1.15, -TRAILER.kingpinToRear - 0.02, false));
+
+    const revL = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), -0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+    const revR = box(0.28, 0.12, 0.06, mat(0xf4f1d0, { emissive: 0x222211, emissiveIntensity: 0.2 }), 0.95, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+    const brL = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), -0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+    const brR = box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), 0.62, 1.05, -TRAILER.kingpinToRear - 0.03, false);
+    trailer.add(revL, revR, brL, brR);
+    reverseLights.push(revL, revR);
+    brakeLights.push(brL, brR);
+
+    const legZ = -Math.min(1.6, TRAILER.kingpinToAxle * 0.28);
+    trailer.add(box(0.12, 0.7, 0.12, rubber, -0.7, 0.4, legZ));
+    trailer.add(box(0.12, 0.7, 0.12, rubber, 0.7, 0.4, legZ));
+
+    if (TRACTOR.hitchOffset < -0.05) {
+      const drawbarLen = Math.abs(TRACTOR.hitchOffset) + 0.55;
+      tractor.add(box(0.22, 0.16, drawbarLen, chrome, 0, 0.78, TRACTOR.hitchOffset * 0.45));
+      tractor.add(box(0.36, 0.22, 0.36, dark, 0, 0.82, TRACTOR.hitchOffset));
+      trailer.add(box(0.18, 0.14, 1.1, chrome, 0, 0.78, 0.35));
+    }
+
+    const axleCount = TRAILER.kingpinToAxle > 6.5 ? 3 : TRAILER.kingpinToAxle > 4.2 ? 2 : 1;
+    for (let i = 0; i < axleCount; i++) {
+      const z = -TRAILER.kingpinToAxle + i * 1.25;
+      const rl = wheel(0.5, 0.34);
+      const rr = wheel(0.5, 0.34);
+      rl.position.set(-1.12, 0.5, z);
+      rr.position.set(1.12, 0.5, z);
+      trailer.add(rl, rr);
+      rollingWheels.push(rl, rr);
+    }
   }
 
-  const axleCount = TRAILER.kingpinToAxle > 6.5 ? 3 : TRAILER.kingpinToAxle > 4.2 ? 2 : 1;
-  for (let i = 0; i < axleCount; i++) {
-    const z = -TRAILER.kingpinToAxle + i * 1.25;
-    const rl = wheel(0.5, 0.34);
-    const rr = wheel(0.5, 0.34);
-    rl.position.set(-1.12, 0.5, z);
-    rr.position.set(1.12, 0.5, z);
-    trailer.add(rl, rr);
-    rollingWheels.push(rl, rr);
-  }
+  dolly.visible = rigType === "dolly";
 
   return {
     root,
     tractor,
     trailer,
+    dolly,
     steerWheel,
     frontWheels,
     rollingWheels,
+    dollyWheels,
     leftMirrorAnchor,
     rightMirrorAnchor,
     cabInterior,
     reverseLights,
     brakeLights,
+    rigType,
   };
 }
 
@@ -219,10 +281,22 @@ export function updateTruckVisual(visual: TruckVisual, state: RigState, distance
   visual.tractor.position.set(state.x, 0, state.z);
   visual.tractor.rotation.y = state.heading;
 
-  const hitchX = state.x + Math.sin(state.heading) * TRACTOR.hitchOffset;
-  const hitchZ = state.z + Math.cos(state.heading) * TRACTOR.hitchOffset;
-  visual.trailer.position.set(hitchX, 0, hitchZ);
-  visual.trailer.rotation.y = state.trailerHeading;
+  if (state.rigType === "dolly") {
+    const hitch = hitchPosition(state);
+    visual.dolly.position.set(hitch.x, 0, hitch.z);
+    visual.dolly.rotation.y = state.dollyHeading;
+    visual.dolly.visible = true;
+
+    const kingpin = dollyKingpinPosition(state);
+    visual.trailer.position.set(kingpin.x, 0, kingpin.z);
+    visual.trailer.rotation.y = state.trailerHeading;
+  } else {
+    const hitchX = state.x + Math.sin(state.heading) * TRACTOR.hitchOffset;
+    const hitchZ = state.z + Math.cos(state.heading) * TRACTOR.hitchOffset;
+    visual.trailer.position.set(hitchX, 0, hitchZ);
+    visual.trailer.rotation.y = state.trailerHeading;
+    visual.dolly.visible = false;
+  }
 
   visual.steerWheel.rotation.z = -state.steer * 7.5;
   for (const w of visual.frontWheels) {
@@ -230,6 +304,10 @@ export function updateTruckVisual(visual: TruckVisual, state: RigState, distance
   }
   const spin = distance / 0.52;
   for (const w of visual.rollingWheels) {
+    w.children[0].rotation.x = spin;
+    w.children[1].rotation.x = spin;
+  }
+  for (const w of visual.dollyWheels) {
     w.children[0].rotation.x = spin;
     w.children[1].rotation.x = spin;
   }
