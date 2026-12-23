@@ -2,10 +2,12 @@ import { headingForward, headingRight } from "./math";
 import {
   TRACTOR,
   TRAILER,
+  DOLLY,
   tractorCenter,
   tractorLength,
   trailerCenter,
   trailerLength,
+  dollyCenter,
 } from "./physics";
 import type { CircleObs, Obb, Obstacle, RigState } from "./types";
 
@@ -20,8 +22,29 @@ export function tractorObb(state: RigState): Obb {
   };
 }
 
+export function dollyObb(state: RigState): Obb {
+  const c = dollyCenter(state);
+  return {
+    x: c.x,
+    z: c.z,
+    heading: state.dollyHeading,
+    halfW: DOLLY.width * 0.5,
+    halfL: DOLLY.drawbarLength * 0.5 + 0.3,
+  };
+}
+
 export function trailerObb(state: RigState): Obb {
   const c = trailerCenter(state);
+  if (state.rigType === "dolly") {
+    const len = DOLLY.trailerLength + DOLLY.trailerRearOverhang;
+    return {
+      x: c.x,
+      z: c.z,
+      heading: state.trailerHeading,
+      halfW: TRAILER.width * 0.5,
+      halfL: len * 0.5,
+    };
+  }
   return {
     x: c.x,
     z: c.z,
@@ -76,19 +99,40 @@ export function obstacleHitsObb(obb: Obb, obstacle: Obstacle): boolean {
 export function rigCollides(state: RigState, obstacles: Obstacle[]): boolean {
   const tractor = tractorObb(state);
   const trailer = trailerObb(state);
-  if (obbOverlap(tractor, trailer) && Math.abs(wrapSafe(state)) > 1.15) {
-    return true;
-  }
-  for (const obstacle of obstacles) {
-    if (obstacleHitsObb(tractor, obstacle) || obstacleHitsObb(trailer, obstacle)) {
+
+  if (state.rigType === "dolly") {
+    const dolly = dollyObb(state);
+
+    if (obbOverlap(tractor, dolly) && Math.abs(wrapSafe(state.heading, state.dollyHeading)) > 1.0) {
       return true;
+    }
+
+    if (obbOverlap(dolly, trailer) && Math.abs(wrapSafe(state.dollyHeading, state.trailerHeading)) > 1.15) {
+      return true;
+    }
+
+    for (const obstacle of obstacles) {
+      if (obstacleHitsObb(tractor, obstacle) ||
+          obstacleHitsObb(dolly, obstacle) ||
+          obstacleHitsObb(trailer, obstacle)) {
+        return true;
+      }
+    }
+  } else {
+    if (obbOverlap(tractor, trailer) && Math.abs(wrapSafe(state.heading, state.trailerHeading)) > 1.15) {
+      return true;
+    }
+    for (const obstacle of obstacles) {
+      if (obstacleHitsObb(tractor, obstacle) || obstacleHitsObb(trailer, obstacle)) {
+        return true;
+      }
     }
   }
   return false;
 }
 
-function wrapSafe(state: RigState): number {
-  let a = state.heading - state.trailerHeading;
+function wrapSafe(heading1: number, heading2: number): number {
+  let a = heading1 - heading2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;

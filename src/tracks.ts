@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { headingForward, headingRight } from "./math";
-import { trailerAxle } from "./physics";
+import { trailerAxle, dollyAxlePosition } from "./physics";
 import type { RigState } from "./types";
 
 export class TireTracks {
@@ -40,9 +40,17 @@ export class TireTracks {
       z: state.z - headingForward(state.heading).z * 0.2,
     };
     this.dropPair(rear.x, rear.z, state.heading, 1.18);
+
+    if (state.rigType === "dolly") {
+      const dollyAxle = dollyAxlePosition(state);
+      this.dropPair(dollyAxle.x, dollyAxle.z, state.dollyHeading, 1.0);
+    }
+
     const axle = trailerAxle(state);
     this.dropPair(axle.x, axle.z, state.trailerHeading, 1.18);
-    if (this.group.children.length > 520) {
+
+    const maxTracks = state.rigType === "dolly" ? 650 : 520;
+    if (this.group.children.length > maxTracks) {
       const old = this.group.children[0];
       this.group.remove(old);
       if (old instanceof THREE.Mesh) old.geometry.dispose();

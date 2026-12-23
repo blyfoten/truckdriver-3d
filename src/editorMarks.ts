@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { TRACTOR, TRAILER, tractorLength } from "./physics";
+import { TRACTOR, TRAILER, DOLLY, tractorLength } from "./physics";
 import type { RigConfig } from "./rigConfig";
 
 export class EditorMarks {
@@ -10,16 +10,12 @@ export class EditorMarks {
     const rearAxleZ = 0;
     const frontAxleZ = TRACTOR.wheelbase;
     const hitchZ = TRACTOR.hitchOffset;
-    const trailerAxleZ = hitchZ - TRAILER.kingpinToAxle;
-    const trailerRearZ = hitchZ - TRAILER.kingpinToRear;
     const noseZ = TRACTOR.wheelbase + TRACTOR.frontOverhang;
     const tailZ = -TRACTOR.rearOverhang;
 
     this.tick(rearAxleZ, 0xf0c14a, "Bakaxel");
     this.tick(frontAxleZ, 0xf0c14a, "Framaxel");
     this.tick(hitchZ, 0xe25b4a, "Koppling");
-    this.tick(trailerAxleZ, 0x7ec8e3, "Släpaxel");
-    this.tick(trailerRearZ, 0xd5dbe1, "Bak");
 
     this.dimension(rearAxleZ, frontAxleZ, 0.18, `${config.wheelbase.toFixed(2)} m`, 0xf0c14a);
     this.dimension(
@@ -29,9 +25,30 @@ export class EditorMarks {
       `${config.hitchFromRearAxle.toFixed(2)} m`,
       0xe25b4a,
     );
-    this.dimension(trailerAxleZ, hitchZ, 0.18, `${config.trailerAxleLength.toFixed(2)} m`, 0x7ec8e3);
-    this.dimension(trailerRearZ, trailerAxleZ, 5.15, `${config.trailerRearOverhang.toFixed(2)} m`, 0xd5dbe1);
     this.dimension(tailZ, noseZ, -1.15, `${tractorLength().toFixed(2)} m`, 0x9aa7b2);
+
+    if (config.rigType === "dolly") {
+      const dollyAxleZ = hitchZ - DOLLY.drawbarLength;
+      const trailerAxleZ = dollyAxleZ - DOLLY.trailerLength;
+      const trailerRearZ = dollyAxleZ - DOLLY.trailerLength - DOLLY.trailerRearOverhang;
+
+      this.tick(dollyAxleZ, 0xb088e0, "Dolly");
+      this.tick(trailerAxleZ, 0x7ec8e3, "Släpaxel");
+      this.tick(trailerRearZ, 0xd5dbe1, "Bak");
+
+      this.dimension(dollyAxleZ, hitchZ, 0.18, `${config.drawbarLength.toFixed(2)} m`, 0xb088e0);
+      this.dimension(trailerAxleZ, dollyAxleZ, 3.8, `${config.dollyTrailerLength.toFixed(2)} m`, 0x7ec8e3);
+      this.dimension(trailerRearZ, trailerAxleZ, 5.15, `${config.dollyTrailerOverhang.toFixed(2)} m`, 0xd5dbe1);
+    } else {
+      const trailerAxleZ = hitchZ - TRAILER.kingpinToAxle;
+      const trailerRearZ = hitchZ - TRAILER.kingpinToRear;
+
+      this.tick(trailerAxleZ, 0x7ec8e3, "Släpaxel");
+      this.tick(trailerRearZ, 0xd5dbe1, "Bak");
+
+      this.dimension(trailerAxleZ, hitchZ, 0.18, `${config.trailerAxleLength.toFixed(2)} m`, 0x7ec8e3);
+      this.dimension(trailerRearZ, trailerAxleZ, 5.15, `${config.trailerRearOverhang.toFixed(2)} m`, 0xd5dbe1);
+    }
   }
 
   private tick(z: number, color: number, label: string): void {
