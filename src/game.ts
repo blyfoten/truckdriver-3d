@@ -93,13 +93,15 @@ export class Game {
 
     this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 360);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 380);
-    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
-    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
+    // Portrait truck mirrors (taller than wide) — match RT / housing / overlay aspect.
+    const mirrorAspect = 0.62;
+    this.leftMirrorCam = new THREE.PerspectiveCamera(62, mirrorAspect, 0.12, 260);
+    this.rightMirrorCam = new THREE.PerspectiveCamera(62, mirrorAspect, 0.12, 260);
     this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
 
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    this.leftRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
-    this.rightRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
+    this.leftRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
+    this.rightRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
     this.leftRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.rightRT.texture.colorSpace = THREE.SRGBColorSpace;
 
@@ -422,7 +424,7 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    const input = this.input.sample();
+    const input = this.input.sample({ speed: this.rig.speed });
 
     if (input.muteToggle) {
       this.muted = !this.muted;
@@ -448,7 +450,7 @@ export class Game {
       setText(
         ".hint",
         input.gamepadConnected
-          ? "Handkontroll: LS styr · RT gas · LT broms · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
+          ? "Handkontroll: LS styr · RT gas · LT broms/back · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
           : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
       );
     }
@@ -705,22 +707,61 @@ export class Game {
   }
 
   private layoutMirrors(w: number, h: number): void {
-    // Sleek compact side-view mirror housings tucked neatly along the outer window edges
-    // above the lower A-pillar grab handles so the entire cockpit stays crisp and unobstructed.
-    const mirrorPx = Math.min(220, w * 0.158);
-    const mw = (mirrorPx / w) * 2;
-    const mh = Math.min(0.44, ((mirrorPx * 0.65) / h) * 2);
-    const y = w < 700 ? 0.30 : 0.28;
-    const leftX = -1 + mw * 0.5 + 0.015;
-    const rightX = 1 - mw * 0.5 - 0.015;
-    this.leftMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
-    this.rightMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
+    // Real truck side mirrors are portrait (taller than wide). Glass / RT / camera share
+    // the same aspect so the mirror image is never stretched.
+    const glassAspect = 0.62; // must match PerspectiveCamera + WebGLRenderTarget
+    const narrow = w < 700;
+    const short = h < 520;
+
+    // Target large housings; height budget is the usual limiter on short landscape.
+    let mirrorWPx = Math.min(narrow ? w * 0.3 : w * 0.18, narrow ? 180 : 280);
+    let mirrorHPx = mirrorWPx / glassAspect;
+
+    // Center high along the A-pillars; maximize vertical room above touch / drive HUD.
+    const y = short ? 0.5 : narrow ? 0.52 : 0.51;
+    const bottomClear = short ? 0.04 : 0.1;
+    const maxMh = Math.min(2 * (0.93 - y), 2 * (y - bottomClear));
+    const maxHPx = (maxMh / 2) * h;
+    if (mirrorHPx > maxHPx) {
+      mirrorHPx = maxHPx;
+      mirrorWPx = mirrorHPx * glassAspect;
+    }
+    // Floor so portrait phones stay usable (was ~62×40 before).
+    const minW = Math.min(128, w * 0.34);
+    if (mirrorWPx < minW) {
+      mirrorWPx = minW;
+      mirrorHPx = Math.min(mirrorWPx / glassAspect, maxHPx);
+      mirrorWPx = mirrorHPx * glassAspect;
+    }
+
+    const mw = (mirrorWPx / w) * 2;
+    const mh = (mirrorHPx / h) * 2;
+    const edgePad = narrow ? 0.01 : 0.014;
+    const leftX = -1 + mw * 0.5 + edgePad;
+    const rightX = 1 - mw * 0.5 - edgePad;
+
+    // Equal inset on both axes so glass pixel aspect stays locked to RT / camera.
+    const glassInset = 0.88;
+    const glassScaleX = mw * glassInset;
+    const glassScaleY = mh * glassInset;
+    this.leftMirrorMesh.scale.set(-glassScaleX, glassScaleY, 1);
+    this.rightMirrorMesh.scale.set(-glassScaleX, glassScaleY, 1);
     this.leftMirrorMesh.position.set(leftX, y, 0);
     this.rightMirrorMesh.position.set(rightX, y, 0);
     this.mirrorFrameL.scale.set(mw, mh, 1);
     this.mirrorFrameR.scale.set(mw, mh, 1);
     this.mirrorFrameL.position.set(leftX, y, 0.01);
     this.mirrorFrameR.position.set(rightX, y, 0.01);
+
+    // Pin captions just above each housing (NDC +1 = top → CSS %).
+    const caption = this.root.querySelector<HTMLElement>(".mirrors-caption");
+    if (caption) {
+      const topNdc = y + mh * 0.5;
+      const topPct = ((1 - topNdc) / 2) * 100;
+      caption.style.top = `max(6px, calc(${topPct.toFixed(2)}% - 18px))`;
+      caption.style.paddingLeft = `${((leftX - mw * 0.5 + 1) / 2) * 100}%`;
+      caption.style.paddingRight = `${((1 - (rightX + mw * 0.5)) / 2) * 100}%`;
+    }
   }
 
   private updateHud(): void {

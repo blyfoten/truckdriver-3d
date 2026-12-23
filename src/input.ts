@@ -1,3 +1,5 @@
+import { applyAnalogPedals } from "./drivePedals";
+
 export interface InputState {
   throttle: number;
   brake: number;
@@ -13,6 +15,11 @@ export interface InputState {
   gamepadConnected: boolean;
 }
 
+export interface SampleContext {
+  /** Current longitudinal speed (m/s). Positive = forward. Used for LT/RT dual-pedal mapping. */
+  speed?: number;
+}
+
 function deadzoneAxis(raw: number, dz = 0.08): number {
   if (Math.abs(raw) <= dz) return 0;
   const n = (Math.abs(raw) - dz) / (1 - dz);
@@ -25,6 +32,23 @@ function triggerValue(btn: GamepadButton | undefined, dz = 0.04): number {
   const v = typeof btn.value === "number" ? btn.value : btn.pressed ? 1 : 0;
   if (v <= dz) return 0;
   return Math.min(1, (v - dz) / (1 - dz));
+}
+
+/** Read a trigger from a button, with optional axis fallback (-1..1 or 0..1). */
+function readTrigger(
+  pad: Gamepad,
+  buttonIndex: number,
+  axisIndex: number,
+  dz = 0.04,
+): number {
+  const fromBtn = triggerValue(pad.buttons[buttonIndex], dz);
+  if (fromBtn > 0) return fromBtn;
+  const raw = pad.axes[axisIndex];
+  if (typeof raw !== "number" || Number.isNaN(raw)) return 0;
+  // Already 0..1 (some browsers) or -1..1 (released → pressed)
+  const normalized = raw >= 0 && raw <= 1.001 ? raw : (raw + 1) / 2;
+  if (normalized <= dz) return 0;
+  return Math.min(1, (normalized - dz) / (1 - dz));
 }
 
 export class Input {
@@ -86,7 +110,7 @@ export class Input {
     }
   }
 
-  sample(): InputState {
+  sample(ctx: SampleContext = {}): InputState {
     const left = this.keys.has("KeyA") || this.keys.has("ArrowLeft");
     const right = this.keys.has("KeyD") || this.keys.has("ArrowRight");
     const keySteer = (right ? 1 : 0) - (left ? 1 : 0);
@@ -107,8 +131,9 @@ export class Input {
     let wantReverse = down || this.touchReverse;
     let wantForward = (up && !down) || this.touchForward;
     const muteToggle = this.consume("mutePressed");
+    const speed = ctx.speed ?? 0;
 
-    // Merge HTML5 Gamepad (standard Xbox / PlayStation layout, matching driftmaster)
+    // Merge HTML5 Gamepad (standard Xbox / PlayStation layout + trigger axis fallback)
     let connected = false;
     const pads = typeof navigator !== "undefined" && navigator.getGamepads ? navigator.getGamepads() : [];
     for (const pad of pads) {
@@ -128,11 +153,19 @@ export class Input {
       const padLook = deadzoneAxis(pad.axes[2] ?? 0, 0.12);
       if (Math.abs(padLook) > Math.abs(look)) look = padLook;
 
-      // RT (7) → analog accelerator, LT (6) → analog brake
-      const rt = triggerValue(pad.buttons[7], 0.04);
-      const lt = triggerValue(pad.buttons[6], 0.04);
-      if (rt > throttle) throttle = rt;
-      if (lt > brake) brake = lt;
+      // RT (button 7 / axis 5) and LT (button 6 / axis 4): dual-pedal drive
+      const rt = readTrigger(pad, 7, 5);
+      const lt = readTrigger(pad, 6, 4);
+      const pedals = applyAnalogPedals(rt, lt, speed, {
+        throttle,
+        brake,
+        wantForward,
+        wantReverse,
+      });
+      throttle = pedals.throttle;
+      brake = pedals.brake;
+      wantForward = pedals.wantForward;
+      wantReverse = pedals.wantReverse;
 
       // A (0) or RB (5) → handbrake (matches driftmaster)
       if (pressed[0] || pressed[5]) handbrake = true;

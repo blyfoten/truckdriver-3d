@@ -157,14 +157,16 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   position: absolute;
   left: 0;
   right: 0;
-  top: 20.5%;
+  top: 8%;
   justify-content: space-between;
-  padding: 0 1.4%;
+  padding: 0 1.2%;
+  box-sizing: border-box;
   pointer-events: none;
   font-size: 10px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: rgba(235, 242, 248, 0.86);
+  z-index: 2;
 }
 .mirrors-caption span {
   background: rgba(12, 16, 22, 0.62);
@@ -172,8 +174,13 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   border-radius: 5px;
   padding: 2px 7px;
   backdrop-filter: blur(6px);
+  max-width: 42%;
 }
 #app.cab.playing .mirrors-caption { display: flex; }
+@media (max-width: 700px) {
+  .mirrors-caption { font-size: 9px; letter-spacing: 0.06em; }
+  .mirrors-caption span { padding: 2px 5px; }
+}
 
 .touch {
   display: none;
