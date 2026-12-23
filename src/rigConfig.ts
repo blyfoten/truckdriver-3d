@@ -84,11 +84,12 @@ export const PRESETS: RigPreset[] = [
   {
     id: "dolly",
     name: "Lastbil + släp med dolly",
-    blurb: "Två leder: dragstång till dolly, dolly till släp. Som TrailerKing.",
+    blurb: "Längre skåpbil med dragstång till dolly och släp. Som TrailerKing.",
     config: {
       rigType: "dolly",
-      wheelbase: 4.0,
-      hitchFromRearAxle: 1.6,
+      // Rigid Swedish distribution truck: longer wheelbase + rear hitch overhang for skåp.
+      wheelbase: 5.2,
+      hitchFromRearAxle: 1.85,
       trailerAxleLength: 8.0,
       trailerRearOverhang: 2.5,
       maxSteerDeg: 42,
@@ -124,7 +125,12 @@ export function applyRigConfig(config: RigConfig): RigConfig {
   const next = clampRigConfig(config);
   TRACTOR.wheelbase = next.wheelbase;
   TRACTOR.hitchOffset = -next.hitchFromRearAxle;
-  TRACTOR.rearOverhang = Math.max(1.02, next.hitchFromRearAxle + 0.4);
+  // Rigid dolly truck needs extra chassis behind the rear axle for the skåp + hitch.
+  const overhangPad = next.rigType === "dolly" ? 0.55 : 0.4;
+  TRACTOR.rearOverhang = Math.max(
+    next.rigType === "dolly" ? 1.6 : 1.02,
+    next.hitchFromRearAxle + overhangPad,
+  );
   TRACTOR.maxSteer = (next.maxSteerDeg * Math.PI) / 180;
 
   if (next.rigType === "dolly") {

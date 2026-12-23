@@ -191,11 +191,12 @@ export function createTruckVisual(): TruckVisual {
   frontWheels.push(fl, fr);
   rollingWheels.push(fl, fr);
 
-  for (const z of [0.15, -0.55]) {
+  // Single rear drive axle (no tandem bogie).
+  {
     const rl = wheel(0.52, 0.38);
     const rr = wheel(0.52, 0.38);
-    rl.position.set(-1.1, 0.52, z);
-    rr.position.set(1.1, 0.52, z);
+    rl.position.set(-1.1, 0.52, 0);
+    rr.position.set(1.1, 0.52, 0);
     tractor.add(rl, rr);
     rollingWheels.push(rl, rr);
   }
@@ -211,6 +212,26 @@ export function createTruckVisual(): TruckVisual {
   const dollyWheels: THREE.Object3D[] = [];
 
   if (rigType === "dolly") {
+    // Cargo box (skåp) on the rigid truck — sits behind the cab, clear of cab camera / mirrors.
+    const cabRearZ = cabZ - 1.12;
+    const skapRearZ = -TRACTOR.rearOverhang + 0.28;
+    const skapLen = Math.max(2.4, cabRearZ - skapRearZ - 0.12);
+    const skapCenterZ = cabRearZ - skapLen * 0.5 - 0.06;
+    const skapH = 2.85;
+    const skapPaint = new THREE.MeshStandardMaterial({
+      map: trailerSideTexture("#d5dbe1"),
+      roughness: 0.55,
+      metalness: 0.12,
+    });
+    tractor.add(box(2.48, skapH, skapLen, skapPaint, 0, 0.7 + skapH * 0.5, skapCenterZ));
+    tractor.add(box(2.5, 0.16, skapLen, trailerDark, 0, 0.62, skapCenterZ));
+    // Rear doors / bumper on the truck skåp
+    tractor.add(box(1.05, 1.35, 0.06, mat(0xc8ced4), -0.58, 1.55, skapRearZ + 0.02, false));
+    tractor.add(box(1.05, 1.35, 0.06, mat(0xc8ced4), 0.58, 1.55, skapRearZ + 0.02, false));
+    tractor.add(box(2.35, 0.14, 0.12, chrome, 0, 0.52, skapRearZ + 0.08));
+    tractor.add(box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), -0.85, 1.05, skapRearZ - 0.01, false));
+    tractor.add(box(0.28, 0.12, 0.06, mat(0xaa2222, { emissive: 0x330000, emissiveIntensity: 0.3 }), 0.85, 1.05, skapRearZ - 0.01, false));
+
     dolly.add(box(0.18, 0.14, DOLLY.drawbarLength, chrome, 0, 0.72, -DOLLY.drawbarLength * 0.5));
     dolly.add(box(0.14, 0.12, 0.12, dark, 0, 0.72, 0));
     dolly.add(box(2.2, 0.12, 0.65, chassis, 0, 0.58, -DOLLY.drawbarLength));
@@ -241,9 +262,9 @@ export function createTruckVisual(): TruckVisual {
     reverseLights.push(revL, revR);
     brakeLights.push(brL, brR);
 
-    const trailerAxleCount = DOLLY.trailerLength > 6.0 ? 3 : DOLLY.trailerLength > 4.2 ? 2 : 1;
-    for (let i = 0; i < trailerAxleCount; i++) {
-      const z = -DOLLY.trailerLength + i * 1.25;
+    // Single trailer axle (no multi-axle bogie).
+    {
+      const z = -DOLLY.trailerLength;
       const rl = wheel(0.5, 0.34);
       const rr = wheel(0.5, 0.34);
       rl.position.set(-1.12, 0.5, z);
@@ -284,9 +305,9 @@ export function createTruckVisual(): TruckVisual {
       trailer.add(box(0.18, 0.14, 1.1, chrome, 0, 0.78, 0.35));
     }
 
-    const axleCount = TRAILER.kingpinToAxle > 6.5 ? 3 : TRAILER.kingpinToAxle > 4.2 ? 2 : 1;
-    for (let i = 0; i < axleCount; i++) {
-      const z = -TRAILER.kingpinToAxle + i * 1.25;
+    // Single trailer axle as standard (no tandem/tridem bogie).
+    {
+      const z = -TRAILER.kingpinToAxle;
       const rl = wheel(0.5, 0.34);
       const rr = wheel(0.5, 0.34);
       rl.position.set(-1.12, 0.5, z);
@@ -337,7 +358,9 @@ export function updateTruckVisual(visual: TruckVisual, state: RigState, distance
     visual.dolly.visible = false;
   }
 
+  // Steering wheel: unchanged — positive steer rotates clockwise (right) from the driver.
   visual.steerWheel.rotation.z = -state.steer * 7.5;
+  // Front tires: +steer yaws local +Z (rolling forward) toward +X = driver's right.
   for (const w of visual.frontWheels) {
     w.rotation.y = state.steer;
   }
