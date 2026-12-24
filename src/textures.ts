@@ -204,8 +204,9 @@ export function trailerSideTexture(color: string): THREE.CanvasTexture {
  * for the live left/right rear-view mirror overlay.
  */
 export function mirrorHousingTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 340;
+  // Portrait truck mirror housing (taller than wide) matching overlay + RT aspect.
+  const w = 360;
+  const h = 580;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -220,33 +221,33 @@ export function mirrorHousingTexture(): THREE.CanvasTexture {
   grad.addColorStop(1, "#0f1216");
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.roundRect(4, 4, w - 8, h - 8, 28);
+  ctx.roundRect(4, 4, w - 8, h - 8, 36);
   ctx.fill();
 
   ctx.strokeStyle = "rgba(208, 218, 230, 0.45)";
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(6, 6, w - 12, h - 12, 26);
+  ctx.roundRect(6, 6, w - 12, h - 12, 34);
   ctx.stroke();
 
   ctx.globalCompositeOperation = "destination-out";
   ctx.beginPath();
-  ctx.roundRect(22, 22, w - 44, h - 44, 16);
+  ctx.roundRect(20, 20, w - 40, h - 40, 22);
   ctx.fill();
 
   ctx.globalCompositeOperation = "source-over";
   ctx.strokeStyle = "rgba(10, 12, 16, 0.9)";
   ctx.lineWidth = 5;
   ctx.beginPath();
-  ctx.roundRect(22, 22, w - 44, h - 44, 16);
+  ctx.roundRect(20, 20, w - 40, h - 40, 22);
   ctx.stroke();
 
-  const gleam = ctx.createLinearGradient(22, 22, 22, 76);
+  const gleam = ctx.createLinearGradient(20, 20, 20, 90);
   gleam.addColorStop(0, "rgba(220,240,255,0.16)");
   gleam.addColorStop(1, "rgba(220,240,255,0)");
   ctx.fillStyle = gleam;
   ctx.beginPath();
-  ctx.roundRect(24, 24, w - 48, 52, 12);
+  ctx.roundRect(22, 22, w - 44, 68, 16);
   ctx.fill();
 
   const texture = new THREE.CanvasTexture(canvas);

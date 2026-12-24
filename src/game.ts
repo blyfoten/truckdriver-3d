@@ -93,13 +93,15 @@ export class Game {
 
     this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 360);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 380);
-    this.leftMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
-    this.rightMirrorCam = new THREE.PerspectiveCamera(68, 1.5, 0.12, 260);
+    // Portrait truck mirrors (taller than wide) — match RT / housing / overlay aspect.
+    const mirrorAspect = 0.62;
+    this.leftMirrorCam = new THREE.PerspectiveCamera(62, mirrorAspect, 0.12, 260);
+    this.rightMirrorCam = new THREE.PerspectiveCamera(62, mirrorAspect, 0.12, 260);
     this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
 
     const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
-    this.leftRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
-    this.rightRT = new THREE.WebGLRenderTarget(640, 420, rtOpts);
+    this.leftRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
+    this.rightRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
     this.leftRT.texture.colorSpace = THREE.SRGBColorSpace;
     this.rightRT.texture.colorSpace = THREE.SRGBColorSpace;
 
@@ -422,7 +424,7 @@ export class Game {
     const now = performance.now();
     const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
     this.lastFrame = now;
-    const input = this.input.sample();
+    const input = this.input.sample({ speed: this.rig.speed });
 
     if (input.muteToggle) {
       this.muted = !this.muted;
@@ -448,7 +450,7 @@ export class Game {
       setText(
         ".hint",
         input.gamepadConnected
-          ? "Handkontroll: LS styr · RT gas · LT broms · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
+          ? "Handkontroll: LS styr · RT gas · LT broms/back · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
           : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
       );
     }
@@ -705,22 +707,82 @@ export class Game {
   }
 
   private layoutMirrors(w: number, h: number): void {
-    // Sleek compact side-view mirror housings tucked neatly along the outer window edges
-    // above the lower A-pillar grab handles so the entire cockpit stays crisp and unobstructed.
-    const mirrorPx = Math.min(220, w * 0.158);
-    const mw = (mirrorPx / w) * 2;
-    const mh = Math.min(0.44, ((mirrorPx * 0.65) / h) * 2);
-    const y = w < 700 ? 0.30 : 0.28;
-    const leftX = -1 + mw * 0.5 + 0.015;
-    const rightX = 1 - mw * 0.5 - 0.015;
-    this.leftMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
-    this.rightMirrorMesh.scale.set(-(mw * 0.91), mh * 0.87, 1);
+    // Real truck side mirrors are portrait (taller than wide). Glass / RT / camera share
+    // the same aspect so the mirror image is never stretched.
+    const glassAspect = 0.62; // must match PerspectiveCamera + WebGLRenderTarget
+    const narrow = w < 700;
+    const short = h < 520;
+    const captionReservePx = 18;
+
+    const rootRect = this.root.getBoundingClientRect();
+    const hudTopEl = this.root.querySelector<HTMLElement>(".hud-top");
+    const hudVisible = Boolean(hudTopEl) && !this.hud.classList.contains("hidden");
+    const hudRect = hudVisible ? hudTopEl!.getBoundingClientRect() : null;
+    const hudBottomPx = hudRect ? Math.max(0, hudRect.bottom - rootRect.top) : 8;
+    const hudLeftPx = hudRect ? Math.max(0, hudRect.left - rootRect.left) : w * 0.5;
+    const hudRightPx = hudRect ? Math.min(w, hudRect.right - rootRect.left) : w * 0.5;
+    const sideGutterPx = Math.min(hudLeftPx, w - hudRightPx);
+
+    // Target large housings; height budget is the usual limiter on short landscape.
+    let mirrorWPx = Math.min(narrow ? w * 0.28 : w * 0.18, narrow ? 168 : 280);
+    // Flank a compact centered HUD when side gutters fit the housings (desktop + landscape).
+    const canFlank = Boolean(hudRect) && sideGutterPx >= Math.min(mirrorWPx, 96) + 8;
+    if (canFlank) {
+      mirrorWPx = Math.min(mirrorWPx, sideGutterPx - 8);
+    }
+    let mirrorHPx = mirrorWPx / glassAspect;
+
+    // Flanking: mirrors share the HUD's vertical band but sit in free side gutters.
+    // Stacked (full-width HUD): entire glass + labels go below the HUD bar.
+    const topClearPx = canFlank ? captionReservePx + 4 : hudBottomPx + 4 + captionReservePx;
+    const bottomClearPx = short ? h * 0.3 : narrow ? h * 0.24 : h * 0.12;
+    const availHPx = Math.max(72, h - topClearPx - bottomClearPx);
+    if (mirrorHPx > availHPx) {
+      mirrorHPx = availHPx;
+      mirrorWPx = mirrorHPx * glassAspect;
+      if (canFlank) mirrorWPx = Math.min(mirrorWPx, sideGutterPx - 8);
+      mirrorHPx = mirrorWPx / glassAspect;
+    }
+    const minW = Math.min(canFlank ? sideGutterPx - 8 : 120, w * 0.3);
+    if (mirrorWPx < minW && minW > 40) {
+      mirrorWPx = minW;
+      mirrorHPx = Math.min(mirrorWPx / glassAspect, availHPx);
+      mirrorWPx = mirrorHPx * glassAspect;
+    }
+
+    const mw = (mirrorWPx / w) * 2;
+    const mh = (mirrorHPx / h) * 2;
+    const edgePad = narrow ? 0.01 : 0.014;
+    const leftX = -1 + mw * 0.5 + edgePad;
+    const rightX = 1 - mw * 0.5 - edgePad;
+
+    // NDC: +1 = top. Glass top in px → center y.
+    const glassTopPx = topClearPx;
+    const y = 1 - (2 * glassTopPx) / h - mh * 0.5;
+
+    // Equal inset on both axes so glass pixel aspect stays locked to RT / camera.
+    const glassInset = 0.88;
+    const glassScaleX = mw * glassInset;
+    const glassScaleY = mh * glassInset;
+    this.leftMirrorMesh.scale.set(-glassScaleX, glassScaleY, 1);
+    this.rightMirrorMesh.scale.set(-glassScaleX, glassScaleY, 1);
     this.leftMirrorMesh.position.set(leftX, y, 0);
     this.rightMirrorMesh.position.set(rightX, y, 0);
     this.mirrorFrameL.scale.set(mw, mh, 1);
     this.mirrorFrameR.scale.set(mw, mh, 1);
     this.mirrorFrameL.position.set(leftX, y, 0.01);
     this.mirrorFrameR.position.set(rightX, y, 0.01);
+
+    // Pin captions just above each housing; never overlap the top HUD.
+    const caption = this.root.querySelector<HTMLElement>(".mirrors-caption");
+    if (caption) {
+      const topNdc = y + mh * 0.5;
+      const topPct = ((1 - topNdc) / 2) * 100;
+      const minTopPx = canFlank ? 4 : hudBottomPx + 2;
+      caption.style.top = `max(${minTopPx}px, calc(${topPct.toFixed(2)}% - 16px))`;
+      caption.style.paddingLeft = `${((leftX - mw * 0.5 + 1) / 2) * 100}%`;
+      caption.style.paddingRight = `${((1 - (rightX + mw * 0.5)) / 2) * 100}%`;
+    }
   }
 
   private updateHud(): void {
