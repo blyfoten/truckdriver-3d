@@ -99,7 +99,10 @@ async function measureMirrors(page) {
   });
 }
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
+});
 const results = { gamepad: null, desktop: null, mobile: null };
 
 try {
@@ -110,7 +113,7 @@ try {
       deviceScaleFactor: 1,
     });
     const page = await context.newPage();
-    await page.goto(BASE, { waitUntil: "networkidle" });
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
@@ -129,7 +132,7 @@ try {
       hasTouch: true,
     });
     const page = await context.newPage();
-    await page.goto(BASE, { waitUntil: "networkidle" });
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
@@ -148,7 +151,7 @@ try {
       hasTouch: true,
     });
     const page = await context.newPage();
-    await page.goto(BASE, { waitUntil: "networkidle" });
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
@@ -162,9 +165,12 @@ try {
   {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page = await context.newPage();
-    await page.goto(BASE, { waitUntil: "networkidle" });
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
     await waitForWebGL(page);
     await startCabLevel(page);
+    // Ensure the game loop has focus / a few frames before sampling pads.
+    await page.locator("#view").click({ timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(500);
 
     // Expose rig speed/gear for sampling
     await page.evaluate(() => {
@@ -177,10 +183,10 @@ try {
     const before = await page.evaluate(() => window.__gameProbe());
     await installMockGamepad(page, { lt: 1, rt: 0 });
 
-    // Hold LT for ~1.2s of game frames
-    for (let i = 0; i < 40; i++) {
+    // Hold LT for ~2s of game frames (reinstall so timestamp/values stay fresh).
+    for (let i = 0; i < 50; i++) {
       await installMockGamepad(page, { lt: 1, rt: 0 });
-      await page.waitForTimeout(50);
+      await page.waitForTimeout(40);
     }
 
     const after = await page.evaluate(() => window.__gameProbe());

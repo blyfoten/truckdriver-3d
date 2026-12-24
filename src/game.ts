@@ -13,9 +13,12 @@ import {
   createRig,
   gearLabel,
   integrateRig,
+  semiArticulationLimit,
+  semiArticulationWarn,
   trailerCenter,
   tractorCenter,
 } from "./physics";
+import { createFittedRig } from "./spawnFit";
 import { loadBest, loadMute, saveBest, saveMute } from "./storage";
 import { EditorMarks } from "./editorMarks";
 import {
@@ -299,13 +302,8 @@ export class Game {
     if (this.yard) this.scene.remove(this.yard.group);
     this.yard = buildYard(this.level);
     this.scene.add(this.yard.group);
-    this.rig = createRig(
-      this.level.spawn.x,
-      this.level.spawn.z,
-      this.level.spawn.heading,
-      this.level.spawn.trailerHeading,
-      this.rigConfig.rigType,
-    );
+    // Shift long rigs forward so the trailer never spawns through concrete walls.
+    this.rig = createFittedRig(this.level, this.rigConfig.rigType);
     this.prevRig = { ...this.rig };
     this.score = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
     this.holdDock = 0;
@@ -789,8 +787,12 @@ export class Game {
     const art = articulation(this.rig);
     const artDeg = (art * 180) / Math.PI;
     const steerDeg = (this.rig.steer * 180) / Math.PI;
-    const jack = Math.abs(art) > JACKKNIFE_WARN;
-    const jackHard = Math.abs(art) > JACKKNIFE_LIMIT - 0.08;
+    // Dolly HUD tracks dolly↔trailer fifth-wheel; semi uses hitch-type warn/limit.
+    const artWarn = this.rig.rigType === "dolly" ? JACKKNIFE_WARN : semiArticulationWarn();
+    const artLimit =
+      this.rig.rigType === "dolly" ? JACKKNIFE_LIMIT : semiArticulationLimit();
+    const jack = Math.abs(art) > artWarn;
+    const jackHard = Math.abs(art) > artLimit - 0.08;
     this.hud.classList.toggle("hidden", this.phase === "menu" || this.phase === "editor");
     this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing");
     this.root.classList.toggle("bird", this.cameraMode === "bird" || this.phase === "menu");

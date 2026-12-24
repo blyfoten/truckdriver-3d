@@ -10,9 +10,10 @@ export const TRACTOR = {
   maxSteer: 0.7,
   steerRate: 1.45,
   steerReturn: 2.1,
-  maxSpeedD: 7.2,
-  maxSpeedR: 3.6,
-  accel: 3.4,
+  // Yard / low-gear feel: calm even at 100% throttle (m/s).
+  maxSpeedD: 5.0,
+  maxSpeedR: 2.2,
+  accel: 2.45,
   brake: 7.5,
   drag: 1.6,
 };
@@ -33,9 +34,16 @@ export const DOLLY = {
   trailerRearOverhang: 2.2,
 };
 
-export const JACKKNIFE_LIMIT = (83 * Math.PI) / 180;
-export const JACKKNIFE_WARN = (62 * Math.PI) / 180;
-export const DOLLY_JACKKNIFE_LIMIT = (75 * Math.PI) / 180;
+/** Semi / dolly fifth-wheel hard stop (±120°). */
+export const JACKKNIFE_LIMIT = (120 * Math.PI) / 180;
+/** Ledvinkel warning — scales with the new fifth-wheel limit. */
+export const JACKKNIFE_WARN = (90 * Math.PI) / 180;
+/** Drawbar / dragstång hard stop (tractor↔dolly and center-axle hitch), ±85°. */
+export const DRAWBAR_LIMIT = (85 * Math.PI) / 180;
+/** Drawbar warning threshold. */
+export const DRAWBAR_WARN = (64 * Math.PI) / 180;
+/** @deprecated Prefer DRAWBAR_LIMIT — kept for older call sites. */
+export const DOLLY_JACKKNIFE_LIMIT = DRAWBAR_LIMIT;
 
 export function tractorLength(): number {
   return TRACTOR.rearOverhang + TRACTOR.wheelbase + TRACTOR.frontOverhang;
@@ -207,13 +215,14 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
     if (Math.abs(next.speed) < 0.08) next.speed = 0;
     else accel = -Math.sign(next.speed) * TRACTOR.brake * brake;
   } else if (input.throttle > 0.03) {
-    // Analog throttle modulation: light trigger feathering gives smooth low-speed creep control
-    const targetSpeed = maxSpeed * (0.18 + 0.82 * input.throttle);
+    // Mild power shaping so partial throttle (touch/gamepad) stays in a creep band.
+    const shaped = Math.pow(clamp(input.throttle, 0, 1), 1.3);
+    const targetSpeed = maxSpeed * (0.1 + 0.9 * shaped);
     const speedInGear = next.speed * driveSign;
     if (speedInGear > targetSpeed + 0.12) {
       accel = -driveSign * TRACTOR.drag * 0.85;
     } else {
-      accel = driveSign * TRACTOR.accel * (0.28 + 0.72 * input.throttle);
+      accel = driveSign * TRACTOR.accel * (0.2 + 0.8 * shaped);
     }
   } else {
     if (Math.abs(next.speed) < 0.05) next.speed = 0;
@@ -261,11 +270,22 @@ function stepKinematics(state: RigState, dt: number): void {
   state.dollyHeading = state.trailerHeading;
 
   const art = wrapAngle(state.heading - state.trailerHeading);
-  if (Math.abs(art) > JACKKNIFE_LIMIT) {
-    state.trailerHeading = wrapAngle(state.heading - Math.sign(art) * JACKKNIFE_LIMIT);
+  const artLimit = semiArticulationLimit();
+  if (Math.abs(art) > artLimit) {
+    state.trailerHeading = wrapAngle(state.heading - Math.sign(art) * artLimit);
     state.dollyHeading = state.trailerHeading;
     if (Math.abs(v) > 0.15) state.speed *= 0.35;
   }
+}
+
+/** Fifth-wheel ahead of rear axle → ±120°; hitch behind (dragstång/center-axle) → ±85°. */
+export function semiArticulationLimit(): number {
+  return TRACTOR.hitchOffset < -0.05 ? DRAWBAR_LIMIT : JACKKNIFE_LIMIT;
+}
+
+/** Soft warning threshold matching the active tractor↔trailer hitch type. */
+export function semiArticulationWarn(): number {
+  return TRACTOR.hitchOffset < -0.05 ? DRAWBAR_WARN : JACKKNIFE_WARN;
 }
 
 function stepDollyKinematics(state: RigState, dt: number): void {
@@ -298,12 +318,14 @@ function stepDollyKinematics(state: RigState, dt: number): void {
   state.dollyHeading = wrapAngle(state.dollyHeading + dollyRate * dt);
   state.trailerHeading = wrapAngle(state.trailerHeading + trailerRate * dt);
 
+  // Drawbar (dragstång): tractor ↔ dolly, ±85°.
   const dollyArt = wrapAngle(state.heading - state.dollyHeading);
-  if (Math.abs(dollyArt) > DOLLY_JACKKNIFE_LIMIT) {
-    state.dollyHeading = wrapAngle(state.heading - Math.sign(dollyArt) * DOLLY_JACKKNIFE_LIMIT);
+  if (Math.abs(dollyArt) > DRAWBAR_LIMIT) {
+    state.dollyHeading = wrapAngle(state.heading - Math.sign(dollyArt) * DRAWBAR_LIMIT);
     if (Math.abs(v) > 0.15) state.speed *= 0.5;
   }
 
+  // Dolly fifth-wheel: dolly ↔ trailer, ±120°.
   const trailerArt = wrapAngle(state.dollyHeading - state.trailerHeading);
   if (Math.abs(trailerArt) > JACKKNIFE_LIMIT) {
     state.trailerHeading = wrapAngle(state.dollyHeading - Math.sign(trailerArt) * JACKKNIFE_LIMIT);
