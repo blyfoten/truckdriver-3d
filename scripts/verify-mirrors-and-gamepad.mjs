@@ -95,18 +95,39 @@ async function measureMirrors(page) {
       captionTop: cs?.top ?? null,
       captionDisplay: cs?.display ?? null,
       debug: window.__mirrorLayout ?? null,
+      probe: window.__mirrorProbe ?? null,
     };
   });
+}
+
+async function waitForMirrorProbe(page) {
+  await page.waitForFunction(
+    () => window.__mirrorProbe && typeof window.__mirrorProbe.ok === "boolean",
+    { timeout: 10000 },
+  );
+  return page.evaluate(() => window.__mirrorProbe);
+}
+
+function assertMirrorSides(probe, label) {
+  if (!probe?.ok) {
+    throw new Error(
+      `${label}: mirror side geometry failed ` +
+        `leftOnDriverLeft=${probe?.leftOnDriverLeft} rightOnDriverRight=${probe?.rightOnDriverRight} ` +
+        `leftLooksOutward=${probe?.leftLooksOutward} rightLooksOutward=${probe?.rightLooksOutward} ` +
+        `leftLateral=${probe?.leftLateral} rightLateral=${probe?.rightLateral} ` +
+        `leftLookLateral=${probe?.leftLookLateral} rightLookLateral=${probe?.rightLookLateral}`,
+    );
+  }
 }
 
 const browser = await chromium.launch({
   headless: true,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
 });
-const results = { gamepad: null, desktop: null, mobile: null };
+const results = { gamepad: null, desktop: null, mobile: null, mirrorSides: null };
 
 try {
-  // --- Desktop cab mirrors ---
+  // --- Desktop cab mirrors + left/right side geometry ---
   {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
@@ -117,9 +138,86 @@ try {
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
+    const probe = await waitForMirrorProbe(page);
+    assertMirrorSides(probe, "desktop");
+    results.mirrorSides = probe;
     const desktopPath = path.join(outDir, "cab-mirrors-desktop.png");
     await page.screenshot({ path: desktopPath, fullPage: false });
-    results.desktop = { path: desktopPath, hud: await readHud(page), mirrors: await measureMirrors(page) };
+    results.desktop = {
+      path: desktopPath,
+      hud: await readHud(page),
+      mirrors: await measureMirrors(page),
+      probe,
+    };
+    await context.close();
+  }
+
+  // --- Trailer swung toward driver-left: left mirror should show more trailer ---
+  {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
+    });
+    const page = await context.newPage();
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
+    await waitForWebGL(page);
+    await startCabLevel(page);
+    // Color poles: magenta on driver-left, cyan on driver-right. After horizontal
+    // mirror flip the left housing must still be dominated by magenta (left pole),
+    // not cyan — proving the left camera sees the left flank.
+    const colorCheck = await page.evaluate(() => {
+      const game = window.__game;
+      if (!game?.placeMirrorSideMarkers || !game?.sampleMirrorAverage) {
+        throw new Error("mirror marker/sample hooks missing");
+      }
+      game.placeMirrorSideMarkers();
+      // Re-render mirrors once with markers visible.
+      game.setTrailerArticulation(0);
+      // Full RT averages: rearward lookAt mirrors screen X, so flank poles land in
+      // the "inner" unflipped half — full-frame magenta/cyan bias is the robust signal.
+      const left = game.sampleMirrorAverage("left", "full");
+      const right = game.sampleMirrorAverage("right", "full");
+      // Magenta = high R+B, low G. Cyan = high G+B, low R.
+      const leftMagenta = left.r + left.b - 2 * left.g;
+      const leftCyan = left.g + left.b - 2 * left.r;
+      const rightMagenta = right.r + right.b - 2 * right.g;
+      const rightCyan = right.g + right.b - 2 * right.r;
+      return {
+        left,
+        right,
+        leftMagenta,
+        leftCyan,
+        rightMagenta,
+        rightCyan,
+        // Left cam must prefer magenta (driver-left pole); right cam cyan (driver-right).
+        leftSeesMagenta: leftMagenta > leftCyan + 8 && leftMagenta > rightMagenta,
+        rightSeesCyan: rightCyan > rightMagenta + 8 && rightCyan > leftCyan,
+      };
+    });
+    if (!colorCheck.leftSeesMagenta || !colorCheck.rightSeesCyan) {
+      throw new Error(
+        `Mirror color side check failed (left should see magenta pole, right cyan): ${JSON.stringify(colorCheck)}`,
+      );
+    }
+
+    await page.evaluate(() => window.__game.setTrailerArticulation(-0.45));
+    await page.waitForFunction(() => {
+      const t = document.querySelector("#hud-art")?.textContent?.trim() ?? "";
+      const n = Number.parseFloat(t.replace(/[^\d.-]/g, ""));
+      return Number.isFinite(n) && n < -15;
+    }, { timeout: 5000 });
+    const probe = await waitForMirrorProbe(page);
+    assertMirrorSides(probe, "articulated");
+    const artText = await page.evaluate(() => document.querySelector("#hud-art")?.textContent?.trim());
+    const angledPath = path.join(outDir, "cab-mirrors-trailer-left-swing.png");
+    await page.screenshot({ path: angledPath, fullPage: false });
+    results.articulated = {
+      path: angledPath,
+      hud: await readHud(page),
+      probe,
+      art: artText,
+      colorCheck,
+    };
     await context.close();
   }
 
@@ -136,9 +234,16 @@ try {
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
+    const probe = await waitForMirrorProbe(page);
+    assertMirrorSides(probe, "mobile-landscape");
     const mobilePath = path.join(outDir, "cab-mirrors-mobile-landscape.png");
     await page.screenshot({ path: mobilePath, fullPage: false });
-    results.mobile = { path: mobilePath, hud: await readHud(page), mirrors: await measureMirrors(page) };
+    results.mobile = {
+      path: mobilePath,
+      hud: await readHud(page),
+      mirrors: await measureMirrors(page),
+      probe,
+    };
     await context.close();
   }
 
@@ -155,9 +260,11 @@ try {
     await waitForWebGL(page);
     await startCabLevel(page);
     await page.waitForTimeout(1500);
+    const probe = await waitForMirrorProbe(page);
+    assertMirrorSides(probe, "mobile-portrait");
     const portraitPath = path.join(outDir, "cab-mirrors-mobile-portrait.png");
     await page.screenshot({ path: portraitPath, fullPage: false });
-    results.portrait = { path: portraitPath, hud: await readHud(page) };
+    results.portrait = { path: portraitPath, hud: await readHud(page), probe };
     await context.close();
   }
 

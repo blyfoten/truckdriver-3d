@@ -577,10 +577,12 @@ export function createTruckVisual(): TruckVisual {
     tractor.add(box(0.02, 0.52, 0.21, chrome, side * 1.78, 2.34, mirrorBaseZ - 0.13, false));
   }
 
+  // Cab / Hyttvy convention (see cabInterior.ts): +X = driver's LEFT, -X = driver's RIGHT.
+  // Mirror cameras must mount on those sides so HUD "Vänster"/"Höger" show the matching flank.
   const leftMirrorAnchor = new THREE.Object3D();
-  leftMirrorAnchor.position.set(-1.92, 2.28, cabZ + 0.92);
+  leftMirrorAnchor.position.set(1.92, 2.28, cabZ + 0.92);
   const rightMirrorAnchor = new THREE.Object3D();
-  rightMirrorAnchor.position.set(1.92, 2.28, cabZ + 0.92);
+  rightMirrorAnchor.position.set(-1.92, 2.28, cabZ + 0.92);
   tractor.add(leftMirrorAnchor, rightMirrorAnchor);
 
   // --- SCULPTED SCANIA CAB INTERIOR ---

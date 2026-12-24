@@ -4,7 +4,7 @@ import { rigCollides } from "./collision";
 import { evaluateDock, scoreStars } from "./docking";
 import { Input } from "./input";
 import { LEVELS, getLevel } from "./levels";
-import { clamp, damp, formatTime, starsLabel } from "./math";
+import { clamp, damp, formatTime, headingForward, headingRight, starsLabel, wrapAngle } from "./math";
 import {
   JACKKNIFE_LIMIT,
   JACKKNIFE_WARN,
@@ -141,7 +141,124 @@ export class Game {
     this.showMenu();
     this.resize();
     window.addEventListener("resize", () => this.resize());
+    // Test/verification hooks (scripts/verify-mirrors-and-gamepad.mjs).
+    (window as unknown as { __game?: Game }).__game = this;
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /**
+   * Force trailer articulation relative to tractor heading (verification / debug).
+   * Positive radians = trailer rear toward driver-right; negative = toward driver-left.
+   * Also syncs prevRig so the next collision check does not snap back.
+   */
+  setTrailerArticulation(radians: number): void {
+    this.rig.trailerHeading = wrapAngle(this.rig.heading - radians);
+    if (this.rig.rigType === "dolly") {
+      this.rig.dollyHeading = wrapAngle(this.rig.heading - radians * 0.45);
+    } else {
+      this.rig.dollyHeading = this.rig.trailerHeading;
+    }
+    this.prevRig = { ...this.rig };
+    updateTruckVisual(this.truck, this.rig, this.distance, false);
+    this.updateCameras(0, 0);
+    this.updateHud();
+  }
+
+  /**
+   * Place saturated color poles beside the tractor for mirror side verification.
+   * Magenta = driver-left, cyan = driver-right (cab +X / −X).
+   */
+  placeMirrorSideMarkers(): { left: { x: number; z: number }; right: { x: number; z: number } } {
+    const existing = this.scene.getObjectByName("__mirrorSideMarkers");
+    if (existing) this.scene.remove(existing);
+    const group = new THREE.Group();
+    group.name = "__mirrorSideMarkers";
+
+    const heading = this.rig.heading;
+    const forward = headingForward(heading);
+    const driverLeft = headingRight(heading);
+    // Just aft of the cab, wide of each flank so each mirror sees mainly its own pole.
+    const along = -2.2;
+    const lateral = 4.8;
+    const left = {
+      x: this.rig.x + forward.x * along + driverLeft.x * lateral,
+      z: this.rig.z + forward.z * along + driverLeft.z * lateral,
+    };
+    const right = {
+      x: this.rig.x + forward.x * along - driverLeft.x * lateral,
+      z: this.rig.z + forward.z * along - driverLeft.z * lateral,
+    };
+
+    const mk = (color: number, pos: { x: number; z: number }) => {
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.9, 3.2, 0.9),
+        new THREE.MeshBasicMaterial({ color, fog: false }),
+      );
+      mesh.position.set(pos.x, 1.6, pos.z);
+      group.add(mesh);
+    };
+    mk(0xff00aa, left); // magenta — driver-left
+    mk(0x00e5ff, right); // cyan — driver-right
+    this.scene.add(group);
+    return { left, right };
+  }
+
+  /**
+   * Average RGB in a mirror render target (0..255).
+   * `half`: "outer" = away from truck (screen-left of left RT / screen-right of right RT
+   * before HUD flip), "inner" = toward truck, "full" = entire RT.
+   */
+  sampleMirrorAverage(
+    side: "left" | "right",
+    half: "full" | "outer" | "inner" = "full",
+  ): { r: number; g: number; b: number; n: number } {
+    const rt = side === "left" ? this.leftRT : this.rightRT;
+    const w = rt.width;
+    const h = rt.height;
+    const buf = new Uint8Array(w * h * 4);
+    this.truck.cabInterior.visible = false;
+    this.renderer.setRenderTarget(rt);
+    this.renderer.render(this.scene, side === "left" ? this.leftMirrorCam : this.rightMirrorCam);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+    this.renderer.setRenderTarget(null);
+    this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
+
+    // WebGL RT origin is bottom-left; x increases rightward in camera view (unflipped).
+    // Outer flank in camera space: left cam → lower x (world driver-left); right cam → higher x.
+    let x0 = 0;
+    let x1 = w;
+    if (half === "outer") {
+      if (side === "left") {
+        x0 = 0;
+        x1 = Math.floor(w * 0.45);
+      } else {
+        x0 = Math.floor(w * 0.55);
+        x1 = w;
+      }
+    } else if (half === "inner") {
+      if (side === "left") {
+        x0 = Math.floor(w * 0.55);
+        x1 = w;
+      } else {
+        x0 = 0;
+        x1 = Math.floor(w * 0.45);
+      }
+    }
+
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    for (let y = 0; y < h; y++) {
+      for (let x = x0; x < x1; x++) {
+        const o = (y * w + x) * 4;
+        r += buf[o]!;
+        g += buf[o + 1]!;
+        b += buf[o + 2]!;
+        n += 1;
+      }
+    }
+    return { r: r / n, g: g / n, b: b / n, n };
   }
 
   private setupLights(): void {
@@ -603,8 +720,11 @@ export class Game {
     this.birdCam.position.set(midX + 1.5, 38, midZ - 20);
     this.birdCam.lookAt(midX, 0.2, midZ + 3);
 
+    // sideSign: -1 left / +1 right in placeMirrorCam yaw math. Local +X is driver-left
+    // (headingRight), so left cam uses sideSign -1 to splay outward along +X.
     this.placeMirrorCam(this.leftMirrorCam, this.truck.leftMirrorAnchor, -1);
     this.placeMirrorCam(this.rightMirrorCam, this.truck.rightMirrorAnchor, 1);
+    this.publishMirrorProbe();
 
     this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
 
@@ -650,13 +770,64 @@ export class Game {
     anchor.getWorldPosition(world);
     cam.position.copy(world);
     // Rigid with the cab: aim rearward from tractor heading (not trailer articulation).
+    // side: -1 = driver-left mirror, +1 = driver-right. Lateral offset uses headingRight
+    // (local +X = driver-left); with side=-1 the 0.22 rad yaw dominates and looks outward
+    // along driver-left from a camera mounted at local +X.
     const heading = this.rig.heading;
     const backYaw = heading + Math.PI + side * 0.22;
+    const lateral = headingRight(heading);
     cam.lookAt(
-      world.x + Math.sin(backYaw) * 14 + Math.cos(heading) * side * 1.35,
+      world.x + Math.sin(backYaw) * 14 + lateral.x * side * 1.35,
       0.55,
-      world.z + Math.cos(backYaw) * 14 - Math.sin(heading) * side * 1.35,
+      world.z + Math.cos(backYaw) * 14 + lateral.z * side * 1.35,
     );
+  }
+
+  /** Expose mirror geometry for scripts/verify-mirrors-and-gamepad.mjs */
+  private publishMirrorProbe(): void {
+    const heading = this.rig.heading;
+    const forward = headingForward(heading);
+    // Local +X after tractor yaw = driver-left (cab / Hyttvy convention).
+    const driverLeft = headingRight(heading);
+    const left = this.leftMirrorCam.position;
+    const right = this.rightMirrorCam.position;
+    const originX = this.rig.x;
+    const originZ = this.rig.z;
+    const leftLateral = (left.x - originX) * driverLeft.x + (left.z - originZ) * driverLeft.z;
+    const rightLateral = (right.x - originX) * driverLeft.x + (right.z - originZ) * driverLeft.z;
+    const leftAlong = (left.x - originX) * forward.x + (left.z - originZ) * forward.z;
+    const rightAlong = (right.x - originX) * forward.x + (right.z - originZ) * forward.z;
+
+    const leftDir = new THREE.Vector3();
+    const rightDir = new THREE.Vector3();
+    this.leftMirrorCam.getWorldDirection(leftDir);
+    this.rightMirrorCam.getWorldDirection(rightDir);
+    const leftLookLateral = leftDir.x * driverLeft.x + leftDir.z * driverLeft.z;
+    const rightLookLateral = rightDir.x * driverLeft.x + rightDir.z * driverLeft.z;
+
+    const probe = {
+      heading,
+      leftCam: { x: left.x, y: left.y, z: left.z },
+      rightCam: { x: right.x, y: right.y, z: right.z },
+      leftLateral,
+      rightLateral,
+      leftAlong,
+      rightAlong,
+      leftLookLateral,
+      rightLookLateral,
+      // Left housing must sit on driver-left (+lateral); right on driver-right (−lateral).
+      leftOnDriverLeft: leftLateral > 0.5,
+      rightOnDriverRight: rightLateral < -0.5,
+      // Each cam should look somewhat outward along its own side (not across the cab).
+      leftLooksOutward: leftLookLateral > 0,
+      rightLooksOutward: rightLookLateral < 0,
+      ok:
+        leftLateral > 0.5 &&
+        rightLateral < -0.5 &&
+        leftLookLateral > 0 &&
+        rightLookLateral < 0,
+    };
+    (window as unknown as { __mirrorProbe?: typeof probe }).__mirrorProbe = probe;
   }
 
   private render(): void {
@@ -770,6 +941,17 @@ export class Game {
     this.mirrorFrameR.scale.set(mw, mh, 1);
     this.mirrorFrameL.position.set(leftX, y, 0.01);
     this.mirrorFrameR.position.set(rightX, y, 0.01);
+
+    (window as unknown as { __mirrorLayout?: Record<string, number | boolean> }).__mirrorLayout = {
+      leftX,
+      rightX,
+      y,
+      mw,
+      mh,
+      mirrorWPx,
+      mirrorHPx,
+      canFlank,
+    };
 
     // Pin captions just above each housing; never overlap the top HUD.
     const caption = this.root.querySelector<HTMLElement>(".mirrors-caption");
