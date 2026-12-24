@@ -20,6 +20,24 @@ export interface SampleContext {
   speed?: number;
 }
 
+/** Vertical swipe travel (px) required for 100% touch throttle — generous for fine creep. */
+export const TOUCH_THROTTLE_TRAVEL_PX = 150;
+/** Deadzone on the normalized swipe before throttle engages. */
+export const TOUCH_THROTTLE_DEADZONE = 0.08;
+/** Progressive power curve after deadzone (higher = softer low end). */
+export const TOUCH_THROTTLE_POWER = 2.0;
+
+/**
+ * Map a 0..1 (or -1..1 magnitude) swipe amount through deadzone + power curve.
+ * Small thumb movements stay in the creep band; full travel still reaches 1.0.
+ */
+export function mapTouchThrottle(normalizedAbs: number): number {
+  const v = Math.max(0, Math.min(1, normalizedAbs));
+  if (v <= TOUCH_THROTTLE_DEADZONE) return 0;
+  const t = (v - TOUCH_THROTTLE_DEADZONE) / (1 - TOUCH_THROTTLE_DEADZONE);
+  return Math.pow(t, TOUCH_THROTTLE_POWER);
+}
+
 function deadzoneAxis(raw: number, dz = 0.08): number {
   if (Math.abs(raw) <= dz) return 0;
   const n = (Math.abs(raw) - dz) / (1 - dz);
@@ -120,8 +138,8 @@ export class Input {
     const lookRight = this.keys.has("KeyE");
 
     let steer = Math.abs(this.touchSteer) > 0.04 ? this.touchSteer : keySteer;
-    let throttle = up || down || this.touchReverse || this.touchForward ? 1 : this.touchThrottle;
-    if (this.touchThrottle > 0 && !this.touchReverse && !this.touchForward) throttle = this.touchThrottle;
+    // Keyboard W/S = full throttle (gearing is slower in physics). Touch uses analog curve.
+    let throttle = up || down ? 1 : this.touchThrottle;
     let brake = 0;
     let handbrake = this.keys.has("Space");
     let look = (lookRight ? 1 : 0) - (lookLeft ? 1 : 0) + this.lookDrag;
@@ -287,17 +305,19 @@ export class Input {
         const delta = p.startY - p.currentY;
         if (Math.abs(delta) > Math.abs(maxDelta)) maxDelta = delta;
       }
-      const sensitivity = 60;
-      const normalized = Math.max(-1, Math.min(1, maxDelta / sensitivity));
+      // Longer travel than before (60px → 150px) so small swipes stay in creep range.
+      const normalized = Math.max(-1, Math.min(1, maxDelta / TOUCH_THROTTLE_TRAVEL_PX));
+      const magnitude = Math.abs(normalized);
+      const curved = mapTouchThrottle(magnitude);
 
-      if (normalized > 0.08) {
+      if (normalized > TOUCH_THROTTLE_DEADZONE) {
         this.touchForward = true;
         this.touchReverse = false;
-        this.touchThrottle = Math.min(1, normalized);
-      } else if (normalized < -0.08) {
+        this.touchThrottle = curved;
+      } else if (normalized < -TOUCH_THROTTLE_DEADZONE) {
         this.touchForward = false;
         this.touchReverse = true;
-        this.touchThrottle = Math.min(1, -normalized);
+        this.touchThrottle = curved;
       } else {
         this.touchForward = false;
         this.touchReverse = false;
@@ -352,10 +372,10 @@ export class Input {
   private updateDriveVisual(normalized: number): void {
     if (!this.driveIndicator) return;
     const centerY = this.drivePadHeight / 2 - 4;
-    const maxOffset = (this.drivePadHeight / 2) - 20;
+    const maxOffset = this.drivePadHeight / 2 - 20;
     const offset = -normalized * maxOffset;
     this.driveIndicator.style.top = `${centerY + offset}px`;
-    this.driveIndicator.classList.toggle("forward", normalized > 0.08);
-    this.driveIndicator.classList.toggle("reverse", normalized < -0.08);
+    this.driveIndicator.classList.toggle("forward", normalized > TOUCH_THROTTLE_DEADZONE);
+    this.driveIndicator.classList.toggle("reverse", normalized < -TOUCH_THROTTLE_DEADZONE);
   }
 }

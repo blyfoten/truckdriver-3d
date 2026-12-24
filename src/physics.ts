@@ -10,9 +10,10 @@ export const TRACTOR = {
   maxSteer: 0.7,
   steerRate: 1.45,
   steerReturn: 2.1,
-  maxSpeedD: 7.2,
-  maxSpeedR: 3.6,
-  accel: 3.4,
+  // Yard / low-gear feel: calm even at 100% throttle (m/s).
+  maxSpeedD: 5.0,
+  maxSpeedR: 2.2,
+  accel: 2.45,
   brake: 7.5,
   drag: 1.6,
 };
@@ -214,13 +215,14 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
     if (Math.abs(next.speed) < 0.08) next.speed = 0;
     else accel = -Math.sign(next.speed) * TRACTOR.brake * brake;
   } else if (input.throttle > 0.03) {
-    // Analog throttle modulation: light trigger feathering gives smooth low-speed creep control
-    const targetSpeed = maxSpeed * (0.18 + 0.82 * input.throttle);
+    // Mild power shaping so partial throttle (touch/gamepad) stays in a creep band.
+    const shaped = Math.pow(clamp(input.throttle, 0, 1), 1.3);
+    const targetSpeed = maxSpeed * (0.1 + 0.9 * shaped);
     const speedInGear = next.speed * driveSign;
     if (speedInGear > targetSpeed + 0.12) {
       accel = -driveSign * TRACTOR.drag * 0.85;
     } else {
-      accel = driveSign * TRACTOR.accel * (0.28 + 0.72 * input.throttle);
+      accel = driveSign * TRACTOR.accel * (0.2 + 0.8 * shaped);
     }
   } else {
     if (Math.abs(next.speed) < 0.05) next.speed = 0;
