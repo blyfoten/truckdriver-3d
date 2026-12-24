@@ -3,6 +3,9 @@ import {
   TRACTOR,
   TRAILER,
   DOLLY,
+  JACKKNIFE_LIMIT,
+  DRAWBAR_LIMIT,
+  semiArticulationLimit,
   tractorCenter,
   tractorLength,
   trailerCenter,
@@ -11,6 +14,9 @@ import {
   dollyTrailerFrontOverhang,
 } from "./physics";
 import type { CircleObs, Obb, Obstacle, RigState } from "./types";
+
+/** Only count body self-hits near the articulation hard stops so >90° pivot stays playable. */
+const DRAWBAR_SELF_HIT = DRAWBAR_LIMIT - 0.12;
 
 export function tractorObb(state: RigState): Obb {
   const c = tractorCenter(state);
@@ -104,11 +110,17 @@ export function rigCollides(state: RigState, obstacles: Obstacle[]): boolean {
   if (state.rigType === "dolly") {
     const dolly = dollyObb(state);
 
-    if (obbOverlap(tractor, dolly) && Math.abs(wrapSafe(state.heading, state.dollyHeading)) > 1.0) {
+    if (
+      obbOverlap(tractor, dolly) &&
+      Math.abs(wrapSafe(state.heading, state.dollyHeading)) > DRAWBAR_SELF_HIT
+    ) {
       return true;
     }
 
-    if (obbOverlap(dolly, trailer) && Math.abs(wrapSafe(state.dollyHeading, state.trailerHeading)) > 1.15) {
+    if (
+      obbOverlap(dolly, trailer) &&
+      Math.abs(wrapSafe(state.dollyHeading, state.trailerHeading)) > JACKKNIFE_LIMIT - 0.18
+    ) {
       return true;
     }
 
@@ -120,7 +132,11 @@ export function rigCollides(state: RigState, obstacles: Obstacle[]): boolean {
       }
     }
   } else {
-    if (obbOverlap(tractor, trailer) && Math.abs(wrapSafe(state.heading, state.trailerHeading)) > 1.15) {
+    const selfHitGate = semiArticulationLimit() - 0.18;
+    if (
+      obbOverlap(tractor, trailer) &&
+      Math.abs(wrapSafe(state.heading, state.trailerHeading)) > selfHitGate
+    ) {
       return true;
     }
     for (const obstacle of obstacles) {

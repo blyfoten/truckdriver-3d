@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { DockStatus, RigState } from "./types";
-import { articulation, JACKKNIFE_WARN } from "./physics";
+import { articulation, JACKKNIFE_LIMIT, JACKKNIFE_WARN, semiArticulationWarn } from "./physics";
 
 export interface LiveCabDisplays {
   clusterTexture: THREE.CanvasTexture;
@@ -795,7 +795,9 @@ export function createLiveCabDisplays(): LiveCabDisplays {
     // Articulation Angle Bar
     const art = articulation(rig);
     const artDeg = (art * 180) / Math.PI;
-    const warn = Math.abs(art) > JACKKNIFE_WARN;
+    const warnLimit = rig.rigType === "dolly" ? JACKKNIFE_WARN : semiArticulationWarn();
+    const warn = Math.abs(art) > warnLimit;
+    const gaugeMaxDeg = (JACKKNIFE_LIMIT * 180) / Math.PI;
     kCtx.fillStyle = "#98bdd8";
     kCtx.font = "600 17px 'Barlow Condensed', sans-serif";
     kCtx.textAlign = "left";
@@ -804,7 +806,7 @@ export function createLiveCabDisplays(): LiveCabDisplays {
     kCtx.fillStyle = warn ? "#ff8844" : "#eef6ff";
     kCtx.fillText(`${artDeg.toFixed(0)}°`, tx + tw - 18, ty + 160);
 
-    // Bar background
+    // Bar background — full scale matches fifth-wheel hard stop (±120°).
     const bx = tx + 18;
     const by = ty + 174;
     const bw = tw - 36;
@@ -812,7 +814,7 @@ export function createLiveCabDisplays(): LiveCabDisplays {
     kCtx.fillRect(bx, by, bw, 16);
     kCtx.fillStyle = "#2b4258";
     kCtx.fillRect(bx + bw / 2 - 1, by - 3, 2, 22);
-    const ratio = Math.max(-1, Math.min(1, artDeg / 80));
+    const ratio = Math.max(-1, Math.min(1, artDeg / gaugeMaxDeg));
     kCtx.fillStyle = warn ? "#ff6b35" : "#4ec2ff";
     if (ratio >= 0) kCtx.fillRect(bx + bw / 2, by + 2, (bw / 2) * ratio, 12);
     else kCtx.fillRect(bx + bw / 2 + (bw / 2) * ratio, by + 2, -(bw / 2) * ratio, 12);
