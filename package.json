@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "verify": "tsx scripts/verify-spawn-articulation.ts && node scripts/verify-drive-pedals.mjs && node scripts/verify-mirrors-and-gamepad.mjs && tsx scripts/verify-throttle-gearing.ts"
+    "verify": "tsx scripts/verify-spawn-articulation.ts && node scripts/verify-drive-pedals.mjs && node scripts/verify-mirror-sides.mjs && node scripts/verify-mirrors-and-gamepad.mjs && tsx scripts/verify-throttle-gearing.ts"
   },
   "dependencies": {
     "three": "^0.188.0"
