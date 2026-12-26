@@ -1,42 +1,115 @@
+import engineWorkletUrl from "./engineWorklet.js?url&no-inline";
+
+const MASTER_GAIN = 0.55;
+
+export interface EngineSoundState {
+  rpm: number;
+  load: number;
+  speed: number;
+  reversing: boolean;
+  braking: boolean;
+  /** Inside the cab the engine is muffled; outside it is brighter and louder. */
+  inCab: boolean;
+  playing: boolean;
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private idleOsc: OscillatorNode | null = null;
-  private idleGain: GainNode | null = null;
+  private engine: AudioWorkletNode | null = null;
+  private engineGain: GainNode | null = null;
+  private cabFilter: BiquadFilterNode | null = null;
+  private roadGain: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
   private beepTimer = 0;
+  private airCool = 0;
+  private wasBraking = false;
+  private wasMoving = false;
   muted = false;
-  private started = false;
+
+  constructor() {
+    // The game loop stops in a hidden tab, so the engine would otherwise drone on.
+    document.addEventListener("visibilitychange", () => {
+      if (!this.ctx) return;
+      if (document.hidden) void this.ctx.suspend();
+      else void this.ctx.resume();
+    });
+  }
 
   setMuted(muted: boolean): void {
     this.muted = muted;
-    if (this.master) this.master.gain.value = muted ? 0 : 0.22;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(muted ? 0 : MASTER_GAIN, this.ctx.currentTime, 0.03);
+    }
   }
 
   async resume(): Promise<void> {
     if (!this.ctx) this.build();
     if (this.ctx && this.ctx.state !== "running") await this.ctx.resume();
-    this.started = true;
   }
 
-  update(dt: number, speed: number, reversing: boolean, playing: boolean): void {
-    if (!this.ctx || !this.idleGain || !this.idleOsc || !this.started) return;
-    const rpm = 0.18 + Math.min(1, Math.abs(speed) / 7) * 0.55;
-    this.idleOsc.frequency.setTargetAtTime(48 + rpm * 42, this.ctx.currentTime, 0.08);
-    this.idleGain.gain.setTargetAtTime(playing ? 0.07 + rpm * 0.05 : 0.02, this.ctx.currentTime, 0.1);
+  update(dt: number, state: EngineSoundState): void {
+    if (!this.ctx || !this.engineGain || !this.cabFilter || !this.roadGain) return;
+    const now = this.ctx.currentTime;
+    if (this.engine) {
+      this.engine.parameters.get("rpm")?.setTargetAtTime(state.rpm, now, 0.03);
+      this.engine.parameters.get("load")?.setTargetAtTime(state.load, now, 0.03);
+    }
+    const level = (state.inCab ? 0.9 : 1) * (0.8 + 0.2 * state.load);
+    this.engineGain.gain.setTargetAtTime(state.playing ? level : 0, now, 0.15);
+    this.cabFilter.frequency.setTargetAtTime(state.inCab ? 1500 : 8000, now, 0.12);
+    const roll = Math.min(1, Math.abs(state.speed) / 5);
+    this.roadGain.gain.setTargetAtTime(state.playing ? roll * 0.09 : 0, now, 0.1);
 
-    if (reversing && playing && !this.muted) {
+    this.updateAirBrakes(dt, state);
+
+    if (state.reversing && state.playing && !this.muted) {
       this.beepTimer -= dt;
       if (this.beepTimer <= 0) {
-        this.beep();
-        this.beepTimer = 0.55;
+        this.beep(state.inCab);
+        this.beepTimer = 1;
       }
     } else {
       this.beepTimer = 0;
     }
   }
 
+  /** The compressed-air "pssch" when the truck stops on the brakes, and when they are released. */
+  private updateAirBrakes(dt: number, state: EngineSoundState): void {
+    this.airCool = Math.max(0, this.airCool - dt);
+    const moving = Math.abs(state.speed) > 0.15;
+    const stopped = this.wasMoving && !moving && state.braking;
+    const released = this.wasBraking && !state.braking && !moving;
+    if (state.playing && this.airCool === 0 && (stopped || released)) {
+      this.air(stopped ? 0.55 : 0.28, stopped ? 0.2 : 0.13);
+      this.airCool = 0.9;
+    }
+    this.wasMoving = moving;
+    this.wasBraking = state.braking;
+  }
+
+  private air(duration: number, gain: number): void {
+    if (!this.ctx || !this.master || !this.noise || this.muted) return;
+    const now = this.ctx.currentTime;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.noise;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 0.6;
+    filter.frequency.setValueAtTime(5200, now);
+    filter.frequency.exponentialRampToValueAtTime(2300, now + duration);
+    const envelope = this.ctx.createGain();
+    envelope.gain.setValueAtTime(0.0001, now);
+    envelope.gain.exponentialRampToValueAtTime(gain, now + 0.015);
+    envelope.gain.exponentialRampToValueAtTime(0.0005, now + duration);
+    source.connect(filter).connect(envelope).connect(this.master);
+    source.start(now, Math.random());
+    source.stop(now + duration);
+  }
+
   collision(): void {
-    this.tone(90, 0.12, 0.18, "square");
+    this.tone(62, 0.28, 0.3, "square");
+    this.air(0.18, 0.25);
   }
 
   success(): void {
@@ -45,17 +118,18 @@ export class GameAudio {
     window.setTimeout(() => this.tone(784, 0.22, 0.14, "sine"), 220);
   }
 
-  private beep(): void {
-    this.tone(980, 0.09, 0.08, "square");
+  private beep(inCab: boolean): void {
+    this.tone(1100, 0.42, inCab ? 0.012 : 0.03, "square", 0.36);
   }
 
-  private tone(freq: number, dur: number, gain: number, type: OscillatorType): void {
+  private tone(freq: number, dur: number, gain: number, type: OscillatorType, hold = 0): void {
     if (!this.ctx || !this.master || this.muted) return;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = type;
     osc.frequency.value = freq;
-    g.gain.value = gain;
+    g.gain.setValueAtTime(gain, this.ctx.currentTime);
+    g.gain.setValueAtTime(gain, this.ctx.currentTime + hold);
     g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
     osc.connect(g);
     g.connect(this.master);
@@ -66,41 +140,55 @@ export class GameAudio {
   private build(): void {
     const ctx = new AudioContext();
     const master = ctx.createGain();
-    master.gain.value = this.muted ? 0 : 0.22;
-    master.connect(ctx.destination);
+    master.gain.value = this.muted ? 0 : MASTER_GAIN;
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -10;
+    limiter.ratio.value = 6;
+    master.connect(limiter).connect(ctx.destination);
 
-    const idleOsc = ctx.createOscillator();
-    idleOsc.type = "sawtooth";
-    idleOsc.frequency.value = 52;
-    const idleFilter = ctx.createBiquadFilter();
-    idleFilter.type = "lowpass";
-    idleFilter.frequency.value = 280;
-    const idleGain = ctx.createGain();
-    idleGain.gain.value = 0.04;
-    idleOsc.connect(idleFilter);
-    idleFilter.connect(idleGain);
-    idleGain.connect(master);
-    idleOsc.start();
+    const cabFilter = ctx.createBiquadFilter();
+    cabFilter.type = "lowpass";
+    cabFilter.frequency.value = 1500;
+    cabFilter.Q.value = 0.4;
+    cabFilter.connect(master);
+    const engineGain = ctx.createGain();
+    engineGain.gain.value = 0;
+    engineGain.connect(cabFilter);
 
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * 0.4;
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
-    const noiseFilter = ctx.createBiquadFilter();
-    noiseFilter.type = "bandpass";
-    noiseFilter.frequency.value = 180;
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.03;
-    noise.connect(noiseFilter);
-    noiseFilter.connect(noiseGain);
-    noiseGain.connect(master);
-    noise.start();
+    const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const data = noise.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    const road = ctx.createBufferSource();
+    road.buffer = noise;
+    road.loop = true;
+    const roadFilter = ctx.createBiquadFilter();
+    roadFilter.type = "lowpass";
+    roadFilter.frequency.value = 420;
+    const roadGain = ctx.createGain();
+    roadGain.gain.value = 0;
+    road.connect(roadFilter).connect(roadGain).connect(master);
+    road.start();
 
     this.ctx = ctx;
     this.master = master;
-    this.idleOsc = idleOsc;
-    this.idleGain = idleGain;
+    this.engineGain = engineGain;
+    this.cabFilter = cabFilter;
+    this.roadGain = roadGain;
+    this.noise = noise;
+    void this.loadEngine(ctx, engineGain);
+  }
+
+  private async loadEngine(ctx: AudioContext, output: AudioNode): Promise<void> {
+    try {
+      await ctx.audioWorklet.addModule(engineWorkletUrl);
+      this.engine = new AudioWorkletNode(ctx, "truck-engine", {
+        numberOfInputs: 0,
+        outputChannelCount: [1],
+      });
+      this.engine.connect(output);
+    } catch (error) {
+      // AudioWorklet needs https (or localhost). The game stays playable without engine sound.
+      console.warn("Motorljudet kunde inte startas", error);
+    }
   }
 }

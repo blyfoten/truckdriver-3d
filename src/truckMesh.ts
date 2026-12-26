@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { IDLE_RPM } from "./drivetrain";
 import { buildScaniaCabInterior } from "./cabInterior";
 import type { LiveCabDisplays } from "./cabTextures";
 import {
@@ -897,6 +898,7 @@ export function updateTruckVisual(
   distance: number,
   braking: boolean,
   dock: DockStatus | null = null,
+  rpm = IDLE_RPM,
 ): void {
   visual.tractor.position.set(state.x, 0, state.z);
   visual.tractor.rotation.y = state.heading;
@@ -944,7 +946,7 @@ export function updateTruckVisual(
   }
 
   if (visual.cabInterior.visible) {
-    visual.cabDisplays.update(state, dock, braking);
+    visual.cabDisplays.update(state, dock, braking, rpm);
   }
 }
 

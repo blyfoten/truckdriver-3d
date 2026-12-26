@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { GameAudio } from "./audio";
 import { rigCollides } from "./collision";
 import { evaluateDock, scoreStars } from "./docking";
+import { Drivetrain } from "./drivetrain";
 import { Input } from "./input";
 import { LEVELS, getLevel } from "./levels";
 import { clamp, damp, formatTime, headingForward, headingRight, starsLabel, wrapAngle } from "./math";
@@ -84,6 +85,7 @@ export class Game {
   private readonly overlayCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 10);
   private readonly input: Input;
   private readonly audio = new GameAudio();
+  private readonly drivetrain = new Drivetrain();
   private lastFrame = performance.now();
   private readonly hud: HTMLElement;
   private truck: TruckVisual;
@@ -109,6 +111,7 @@ export class Game {
   private holdDock = 0;
   private collisionFlash = 0;
   private distance = 0;
+  private braking = false;
   private muted = loadMute();
   private rigConfig: RigConfig = loadRigConfig();
   private editorReturn: "menu" | "playing" = "menu";
@@ -467,6 +470,7 @@ export class Game {
     this.distance = 0;
     this.lookYaw = 0;
     this.hitAt = null;
+    this.drivetrain.reset();
     this.birdDistance = 0;
     this.introTime = intro ? 0 : null;
     this.phase = "playing";
@@ -628,12 +632,15 @@ export class Game {
     this.updateCameras(dt, input.look);
     this.render();
     this.updateHud();
-    this.audio.update(
-      dt,
-      this.rig.speed,
-      this.rig.gear === "R" && this.rig.speed < -0.05,
-      this.phase === "playing",
-    );
+    this.audio.update(dt, {
+      rpm: this.drivetrain.rpm,
+      load: this.drivetrain.load,
+      speed: this.rig.speed,
+      reversing: this.rig.gear === "R" && this.rig.speed < -0.05,
+      braking: this.braking,
+      inCab: this.insideCab(),
+      playing: this.phase === "playing",
+    });
   }
 
   private updateIntro(elapsed: number, input: ReturnType<Input["sample"]>): void {
@@ -704,8 +711,12 @@ export class Game {
       this.holdDock = 0;
     }
 
-    const braking = input.brake > 0.05 || input.handbrake;
-    updateTruckVisual(this.truck, this.rig, this.distance, braking, dock);
+    // Selecting the opposite gear while rolling brakes first, see integrateRig.
+    const opposing = this.rig.gear === "D" ? this.rig.speed < -0.05 : this.rig.speed > 0.05;
+    const braking = input.brake > 0.05 || input.handbrake || (opposing && input.throttle > 0.03);
+    this.braking = braking;
+    this.drivetrain.update(dt, this.rig.speed, this.rig.gear, braking ? 0 : input.throttle);
+    updateTruckVisual(this.truck, this.rig, this.distance, braking, dock, this.drivetrain.rpm);
   }
 
   private completeLevel(): void {

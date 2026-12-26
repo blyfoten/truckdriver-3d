@@ -5,7 +5,7 @@ import { articulation, JACKKNIFE_LIMIT, JACKKNIFE_WARN, semiArticulationWarn } f
 export interface LiveCabDisplays {
   clusterTexture: THREE.CanvasTexture;
   navTexture: THREE.CanvasTexture;
-  update(rig: RigState, dock: DockStatus | null, braking: boolean): void;
+  update(rig: RigState, dock: DockStatus | null, braking: boolean, rpm: number): void;
   dispose(): void;
 }
 
@@ -706,7 +706,7 @@ export function createLiveCabDisplays(): LiveCabDisplays {
 
   let lastDraw = -1;
 
-  const drawCluster = (rig: RigState, dock: DockStatus | null, braking: boolean) => {
+  const drawCluster = (rig: RigState, dock: DockStatus | null, braking: boolean, rpm: number) => {
     const w = cCluster.width;
     const h = cCluster.height;
     kCtx.fillStyle = "#080c12";
@@ -721,7 +721,7 @@ export function createLiveCabDisplays(): LiveCabDisplays {
     kCtx.fillRect(0, 0, w, h);
 
     const kmh = Math.abs(rig.speed) * 3.6;
-    const rpmNorm = Math.min(1, 0.22 + (kmh / 32) * 0.55 + (rig.gear === "R" ? 0.08 : 0));
+    const rpmNorm = Math.min(1, rpm / 3000);
 
     // --- LEFT DIAL: SPEEDOMETER (0 - 120 km/h) ---
     drawAnalogDial(kCtx, 206, 228, 174, {
@@ -982,12 +982,12 @@ export function createLiveCabDisplays(): LiveCabDisplays {
   return {
     clusterTexture,
     navTexture,
-    update(rig, dock, braking) {
+    update(rig, dock, braking, rpm) {
       const now = performance.now();
       // Update displays smoothly at ~20 Hz (zero impact on FPS!)
       if (now - lastDraw < 48) return;
       lastDraw = now;
-      drawCluster(rig, dock, braking);
+      drawCluster(rig, dock, braking, rpm);
       drawNav(rig, dock);
     },
     dispose() {
