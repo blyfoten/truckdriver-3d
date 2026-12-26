@@ -70,6 +70,10 @@ function smooth(t: number): number {
   return x * x * (3 - 2 * x);
 }
 
+/** Touch device with a phone-sized screen; tablets are roomy enough to play upright. */
+const IS_PHONE =
+  window.matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) <= 600;
+
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
@@ -393,6 +397,14 @@ export class Game {
     this.root.querySelector("#btn-mute")?.addEventListener("click", () => {
       this.input.mutePressed = true;
     });
+    const rotate = this.root.querySelector<HTMLElement>("#btn-rotate");
+    if (rotate) {
+      rotate.hidden = !document.documentElement.requestFullscreen;
+      rotate.addEventListener("click", () => void this.enterLandscape());
+    }
+    this.root.querySelector("#btn-rotate-menu")?.addEventListener("click", () => this.showMenu());
+    // Taps on the "turn your phone" screen must not skip the intro waiting behind it.
+    this.root.querySelector(".rotate-screen")?.addEventListener("pointerdown", (event) => event.stopPropagation());
     this.root.querySelector("#btn-menu")?.addEventListener("click", () => this.showMenu());
     this.root.querySelector("#btn-editor")?.addEventListener("click", () => this.openEditor());
     this.root.querySelector("#btn-editor-menu")?.addEventListener("click", () => this.openEditor());
@@ -460,7 +472,22 @@ export class Game {
     }
   }
 
+  /** Fullscreen + landscape where the browser allows it (Android). Needs a tap to be granted. */
+  private async enterLandscape(): Promise<void> {
+    if (!IS_PHONE || !document.documentElement.requestFullscreen) return;
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+      }
+      // Missing from TypeScript's DOM types.
+      await (screen.orientation as unknown as { lock?: (to: string) => Promise<void> }).lock?.("landscape");
+    } catch {
+      // Refused: the "turn your phone" screen takes over in portrait.
+    }
+  }
+
   private async startLevel(id: number): Promise<void> {
+    if (this.phase !== "playing") void this.enterLandscape();
     await this.audio.resume();
     this.level = getLevel(id);
     if (!this.yard || this.yardLevelId !== this.level.id) {
@@ -608,7 +635,10 @@ export class Game {
       saveMute(this.muted);
     }
 
-    if (this.phase === "playing") {
+    // A phone held upright shows "turn your phone" instead; the level waits behind it.
+    const waiting = this.phase === "playing" && IS_PHONE && window.innerHeight > window.innerWidth;
+    this.root.classList.toggle("rotate", waiting);
+    if (this.phase === "playing" && !waiting) {
       if (input.cameraToggle) {
         this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
         saveCameraMode(this.cameraMode);
@@ -1328,21 +1358,31 @@ function shellHtml(): string {
     </div>
     <div class="mirrors-caption cab-only"><span>Vänster spegel</span><span>Höger spegel</span></div>
     <div class="touch">
-      <div class="steer-pad" data-steer aria-label="Styr">
-        <svg class="wheel-indicator" viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="50" cy="50" r="43" />
-          <circle cx="50" cy="50" r="11" />
-          <path d="M39 50H7M61 50h32M50 61v32" />
-          <path class="wheel-top" d="M42 7.8a43 43 0 0 1 16 0" />
-        </svg>
+      <div class="touch-zone steer-zone" data-steer aria-label="Styr: dra åt vänster eller höger">
+        <div class="pad">
+          <svg class="arrow to-neg" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4L6 12l10 8z" /></svg>
+          <div class="knob"></div>
+          <svg class="arrow to-pos" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 8-10 8z" /></svg>
+        </div>
       </div>
-      <div class="drive-pad" data-drive aria-label="Gas: dra uppåt för fram, nedåt för back">
-        <svg class="drive-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
-        <svg class="drive-arrow down" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-        <div class="drive-indicator"></div>
+      <div class="touch-zone drive-zone" data-drive aria-label="Gas: dra uppåt för fram, nedåt för back">
+        <div class="pad">
+          <svg class="arrow to-neg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16L12 6l8 10z" /></svg>
+          <div class="knob"></div>
+          <svg class="arrow to-pos" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8l8 10 8-10z" /></svg>
+        </div>
       </div>
     </div>
     <div class="intro-banner"><strong id="intro-goal"></strong><span id="intro-title"></span><small>Tryck för att hoppa över</small></div>
+    <div class="rotate-screen">
+      <svg viewBox="0 0 64 64" aria-hidden="true"><rect x="22" y="8" width="20" height="36" rx="3" /><path d="M50 30a20 20 0 0 1-16 24M40 49l-7 5 5 7" /></svg>
+      <strong>Vrid telefonen</strong>
+      <span>Spelet körs i liggande läge. Händer inget? Stäng av rotationslåset.</span>
+      <div class="complete-actions">
+        <button id="btn-rotate">Vrid skärmen</button>
+        <button id="btn-rotate-menu" class="ghost">Banor</button>
+      </div>
+    </div>
     <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds</p>
     <section class="menu-screen">
       <div class="menu-card">

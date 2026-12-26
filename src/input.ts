@@ -38,6 +38,18 @@ export function mapTouchThrottle(normalizedAbs: number): number {
   return Math.pow(t, TOUCH_THROTTLE_POWER);
 }
 
+/** Horizontal swipe travel (px) for full touch steering. */
+const TOUCH_STEER_TRAVEL_PX = 80;
+
+/**
+ * Swipe distance to -1..1. When the touch starts near a screen edge the travel towards that
+ * edge shrinks to the room there is, so full lock and full throttle stay reachable from anywhere.
+ */
+export function swipeAxis(delta: number, travel: number, roomBefore: number, roomAfter: number): number {
+  const room = (delta < 0 ? roomBefore : roomAfter) - 12;
+  return Math.max(-1, Math.min(1, delta / Math.max(40, Math.min(travel, room))));
+}
+
 function deadzoneAxis(raw: number, dz = 0.08): number {
   if (Math.abs(raw) <= dz) return 0;
   const n = (Math.abs(raw) - dz) / (1 - dz);
@@ -104,12 +116,6 @@ export class Input {
   gearPressed = false;
   mutePressed = false;
 
-  private steerWheelIndicator: HTMLElement | null = null;
-  private driveIndicator: HTMLElement | null = null;
-  private drivePadHeight = 160;
-  private steerPad: HTMLElement | null = null;
-  private drivePad: HTMLElement | null = null;
-
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
@@ -131,19 +137,20 @@ export class Input {
   bindTouch(root: HTMLElement): void {
     root.addEventListener("contextmenu", (e) => e.preventDefault());
 
-    const steerPad = root.querySelector<HTMLElement>("[data-steer]");
-    const drivePad = root.querySelector<HTMLElement>("[data-drive]");
-
-    this.steerPad = steerPad;
-    this.drivePad = drivePad;
-    if (steerPad) {
-      this.steerWheelIndicator = steerPad.querySelector(".wheel-indicator");
-      this.bindSteerSwipe(steerPad);
+    const steer = root.querySelector<HTMLElement>("[data-steer]");
+    const drive = root.querySelector<HTMLElement>("[data-drive]");
+    if (steer) {
+      this.bindSwipe(steer, "x", TOUCH_STEER_TRAVEL_PX, (value) => {
+        this.touchSteer = value;
+      });
     }
-    if (drivePad) {
-      this.driveIndicator = drivePad.querySelector(".drive-indicator");
-      this.drivePadHeight = drivePad.clientHeight || 160;
-      this.bindDriveSwipe(drivePad);
+    if (drive) {
+      this.bindSwipe(drive, "y", TOUCH_THROTTLE_TRAVEL_PX, (value) => {
+        // Screen y grows downwards: up = forward, down = reverse.
+        this.touchForward = value < -TOUCH_THROTTLE_DEADZONE;
+        this.touchReverse = value > TOUCH_THROTTLE_DEADZONE;
+        this.touchThrottle = mapTouchThrottle(Math.abs(value));
+      });
     }
   }
 
@@ -305,131 +312,64 @@ export class Input {
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
 
-  private bindSteerSwipe(el: HTMLElement): void {
-    const pointers = new Map<number, { startX: number; currentX: number }>();
+  /**
+   * A touch anywhere in the zone starts a swipe from that point; the arrow pad jumps to the
+   * thumb and goes back to its resting place on release.
+   */
+  private bindSwipe(zone: HTMLElement, axis: "x" | "y", travel: number, set: (value: number) => void): void {
+    const pad = zone.querySelector<HTMLElement>(".pad");
+    const knob = zone.querySelector<HTMLElement>(".knob");
+    let held: number | null = null;
+    let start = 0;
 
-    const updateSteer = () => {
-      let maxDelta = 0;
-      for (const p of pointers.values()) {
-        const delta = p.currentX - p.startX;
-        if (Math.abs(delta) > Math.abs(maxDelta)) maxDelta = delta;
-      }
-      const sensitivity = 80;
-      this.touchSteer = Math.max(-1, Math.min(1, maxDelta / sensitivity));
-      this.updateSteerVisual();
+    const show = (value: number) => {
+      set(value);
+      zone.classList.toggle("neg", value < -TOUCH_THROTTLE_DEADZONE);
+      zone.classList.toggle("pos", value > TOUCH_THROTTLE_DEADZONE);
+      if (!pad || !knob) return;
+      const length = axis === "x" ? pad.offsetWidth : pad.offsetHeight;
+      const shift = value * (length / 2 - 28);
+      knob.style.transform = axis === "x" ? `translateX(${shift}px)` : `translateY(${shift}px)`;
     };
 
-    el.addEventListener("pointerdown", (event) => {
+    const release = () => {
+      held = null;
+      zone.classList.remove("active");
+      pad?.style.removeProperty("left");
+      pad?.style.removeProperty("top");
+      show(0);
+    };
+
+    zone.addEventListener("pointerdown", (event) => {
       event.preventDefault();
-      el.setPointerCapture(event.pointerId);
-      pointers.set(event.pointerId, { startX: event.clientX, currentX: event.clientX });
-      this.steerPad?.classList.add("active");
-      updateSteer();
+      if (held !== null || (event.pointerType === "mouse" && event.button !== 0)) return;
+      zone.setPointerCapture(event.pointerId);
+      held = event.pointerId;
+      start = axis === "x" ? event.clientX : event.clientY;
+      zone.classList.add("active");
+      if (pad) {
+        const box = zone.getBoundingClientRect();
+        const inside = (at: number, half: number, size: number) =>
+          Math.max(half + 6, Math.min(size - half - 6, at));
+        pad.style.left = `${inside(event.clientX - box.left, pad.offsetWidth / 2, box.width)}px`;
+        pad.style.top = `${inside(event.clientY - box.top, pad.offsetHeight / 2, box.height)}px`;
+      }
+      show(0);
     });
 
-    el.addEventListener("pointermove", (event) => {
-      const p = pointers.get(event.pointerId);
-      if (p) {
-        p.currentX = event.clientX;
-        updateSteer();
-      }
+    zone.addEventListener("pointermove", (event) => {
+      if (event.pointerId !== held) return;
+      const at = axis === "x" ? event.clientX : event.clientY;
+      const size = axis === "x" ? window.innerWidth : window.innerHeight;
+      show(swipeAxis(at - start, travel, start, size - start));
     });
 
-    const release = (event: PointerEvent) => {
-      pointers.delete(event.pointerId);
-      if (pointers.size === 0) {
-        this.touchSteer = 0;
-        this.steerPad?.classList.remove("active");
-        this.updateSteerVisual();
-      } else {
-        updateSteer();
-      }
-    };
-
-    el.addEventListener("pointerup", release);
-    el.addEventListener("pointercancel", release);
-  }
-
-  private bindDriveSwipe(el: HTMLElement): void {
-    const pointers = new Map<number, { startY: number; currentY: number; startX: number }>();
-
-    const updateDrive = () => {
-      let maxDelta = 0;
-      for (const p of pointers.values()) {
-        const delta = p.startY - p.currentY;
-        if (Math.abs(delta) > Math.abs(maxDelta)) maxDelta = delta;
-      }
-      // Longer travel than before (60px → 150px) so small swipes stay in creep range.
-      const normalized = Math.max(-1, Math.min(1, maxDelta / TOUCH_THROTTLE_TRAVEL_PX));
-      const magnitude = Math.abs(normalized);
-      const curved = mapTouchThrottle(magnitude);
-
-      if (normalized > TOUCH_THROTTLE_DEADZONE) {
-        this.touchForward = true;
-        this.touchReverse = false;
-        this.touchThrottle = curved;
-      } else if (normalized < -TOUCH_THROTTLE_DEADZONE) {
-        this.touchForward = false;
-        this.touchReverse = true;
-        this.touchThrottle = curved;
-      } else {
-        this.touchForward = false;
-        this.touchReverse = false;
-        this.touchThrottle = 0;
-      }
-
-      this.updateDriveVisual(normalized);
-    };
-
-    el.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      el.setPointerCapture(event.pointerId);
-      this.drivePadHeight = el.clientHeight || 160;
-      pointers.set(event.pointerId, {
-        startY: event.clientY,
-        currentY: event.clientY,
-        startX: event.clientX,
+    // lostpointercapture also covers the controls being hidden mid-swipe (docked, menu, rotation).
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+      zone.addEventListener(type, (event) => {
+        if (event.pointerId === held) release();
       });
-      this.drivePad?.classList.add("active");
-      updateDrive();
-    });
-
-    el.addEventListener("pointermove", (event) => {
-      const p = pointers.get(event.pointerId);
-      if (p) {
-        p.currentY = event.clientY;
-        updateDrive();
-      }
-    });
-
-    const release = (event: PointerEvent) => {
-      pointers.delete(event.pointerId);
-      if (pointers.size === 0) {
-        this.touchForward = false;
-        this.touchReverse = false;
-        this.touchThrottle = 0;
-        this.drivePad?.classList.remove("active");
-        this.updateDriveVisual(0);
-      } else {
-        updateDrive();
-      }
-    };
-
-    el.addEventListener("pointerup", release);
-    el.addEventListener("pointercancel", release);
-  }
-
-  private updateSteerVisual(): void {
-    if (!this.steerWheelIndicator) return;
-    const angle = this.touchSteer * 90;
-    this.steerWheelIndicator.style.transform = `rotate(${angle}deg)`;
-  }
-
-  private updateDriveVisual(normalized: number): void {
-    if (!this.driveIndicator) return;
-    const maxOffset = this.drivePadHeight / 2 - 30;
-    this.driveIndicator.style.transform = `translate(-50%, calc(-50% + ${-normalized * maxOffset}px))`;
-    this.driveIndicator.classList.toggle("forward", normalized > TOUCH_THROTTLE_DEADZONE);
-    this.driveIndicator.classList.toggle("reverse", normalized < -TOUCH_THROTTLE_DEADZONE);
+    }
+    window.addEventListener("blur", release);
   }
 }

@@ -217,6 +217,7 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   top: calc(120px + env(safe-area-inset-top, 0px));
   flex-direction: column;
   gap: 8px;
+  z-index: 3;
 }
 #app.playing.bird:not(.intro) .view-controls { display: flex; }
 .view-controls button {
@@ -233,75 +234,72 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
 }
 .view-controls svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Touch controls: faint outlines at rest, brighter while held. */
+/* Touch controls: each side of the screen is one big swipe zone, with an arrow pad as the symbol. */
 .touch {
   display: none;
   position: absolute;
-  left: calc(18px + env(safe-area-inset-left, 0px));
-  right: calc(18px + env(safe-area-inset-right, 0px));
-  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-  justify-content: space-between;
-  align-items: flex-end;
+  inset: 20% 0 0;
   pointer-events: none;
   touch-action: none;
   transition: opacity 200ms ease;
 }
-.steer-pad, .drive-pad {
-  --pad-h: 150px;
-  position: relative;
+.touch-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
   pointer-events: auto;
   touch-action: none;
-  height: var(--pad-h);
-  opacity: 0.5;
-  background: rgba(10, 14, 20, 0.22);
-  transition: opacity 140ms ease, background 140ms ease;
 }
-.steer-pad.active, .drive-pad.active { opacity: 0.95; background: rgba(10, 14, 20, 0.36); }
-.steer-pad { width: var(--pad-h); border-radius: 50%; }
-.wheel-indicator {
-  display: block;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 3;
-  stroke-linecap: round;
-}
-.wheel-indicator .wheel-top { stroke: var(--amber); stroke-width: 6; }
-.drive-pad {
-  width: 74px;
-  border-radius: 37px;
-  border: 2px solid rgba(255, 255, 255, 0.75);
-}
-.drive-arrow {
+.steer-zone { left: 0; }
+.drive-zone { right: 0; }
+/* Resting place: inside the mirrors, where the thumbs land. */
+.pad {
   position: absolute;
-  left: 50%;
-  top: 8px;
-  width: 26px;
-  margin-left: -13px;
-  fill: none;
-  stroke: #fff;
-  stroke-width: 2.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-}
-.drive-arrow.down { top: auto; bottom: 8px; }
-.drive-indicator {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 50px;
-  height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 176px;
+  height: 72px;
+  padding: 10px;
   transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.85);
-  transition: transform 60ms ease-out, background 100ms;
+  border: 2px solid rgba(255, 255, 255, 0.6);
+  border-radius: 40px;
+  background: rgba(10, 14, 20, 0.45);
+  opacity: 0.8;
   pointer-events: none;
+  transition: opacity 140ms ease;
 }
-.drive-indicator.forward { background: #57c777; }
-.drive-indicator.reverse { background: #f0a23c; }
+.steer-zone .pad { left: 58%; top: 70%; }
+.drive-zone .pad { left: 42%; top: 57%; flex-direction: column; width: 72px; height: 160px; }
+.touch-zone.active .pad { opacity: 0.95; }
+/* Above the knob, so the lit arrow still shows at full travel. */
+.arrow { position: relative; z-index: 1; width: 36px; height: 36px; fill: #fff; stroke: #fff; stroke-width: 2; stroke-linejoin: round; }
+.knob { width: 40px; height: 40px; flex: none; border-radius: 50%; background: rgba(255, 255, 255, 0.5); }
+.active .knob { background: rgba(255, 255, 255, 0.85); }
+.steer-zone.neg .to-neg, .steer-zone.pos .to-pos { fill: var(--amber); stroke: var(--amber); }
+.drive-zone.neg .to-neg { fill: #57c777; stroke: #57c777; }
+.drive-zone.pos .to-pos { fill: #f0a23c; stroke: #f0a23c; }
+
+/* Phone held upright while playing. */
+.rotate-screen {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  text-align: center;
+  background: rgba(10, 14, 20, 0.94);
+}
+#app.rotate .rotate-screen { display: flex; }
+.rotate-screen svg { width: 96px; fill: none; stroke: var(--amber); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.rotate-screen strong { font-family: "Barlow Condensed", sans-serif; font-size: 34px; text-transform: uppercase; }
+.rotate-screen span { max-width: 32ch; color: var(--muted); line-height: 1.4; }
+.rotate-screen button { padding: 12px 18px; }
 
 .hint {
   white-space: nowrap;
@@ -413,7 +411,6 @@ h1 { font-size: 48px; }
 .complete-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
 @media (pointer: coarse), (max-width: 820px) {
-  .touch { display: flex; }
   .hint { display: none; }
   .hud-top {
     top: calc(6px + env(safe-area-inset-top, 0px));
@@ -430,7 +427,7 @@ h1 { font-size: 48px; }
   .stats strong { font-size: 15px; }
   .wide-only { display: none; }
   h1 { font-size: 36px; }
-  /* Compact pill: between the thumbs in landscape, just above them in portrait (below). */
+  /* Compact pill between the thumbs. */
   .hud-drive, #app.cab .hud-drive {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     gap: 16px;
@@ -441,8 +438,14 @@ h1 { font-size: 48px; }
   .hud-drive strong, #app.cab .hud-drive strong { font-size: 16px; }
   .warn { top: 84px; font-size: 16px; }
 }
-@media (pointer: coarse) and (orientation: portrait), (max-width: 820px) and (orientation: portrait) {
-  .hud-drive, #app.cab .hud-drive { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
+@media (pointer: coarse) {
+  .touch { display: block; }
+  /* Otherwise it swallows swipes that start between the thumbs. */
+  .hud-drive { pointer-events: none; }
+}
+/* Tablet upright: thumbs hold the lower half. */
+@media (pointer: coarse) and (orientation: portrait) {
+  .touch { top: 50%; }
 }
 
 /* Short landscape (phone sideways): slim centered HUD that leaves mirror gutters free. */
@@ -481,7 +484,6 @@ h1 { font-size: 48px; }
   }
   .warn { top: 70px; font-size: 13px; }
   .view-controls { top: calc(14px + env(safe-area-inset-top, 0px)); }
-  .steer-pad, .drive-pad { --pad-h: 124px; }
   .menu-card { padding: 14px 18px; }
   h1 { font-size: 28px; }
 }

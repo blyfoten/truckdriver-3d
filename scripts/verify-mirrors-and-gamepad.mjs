@@ -254,10 +254,10 @@ try {
     await context.close();
   }
 
-  // --- Mobile portrait ---
+  // --- Tablet portrait (phones must be turned, see below) ---
   {
     const context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
+      viewport: { width: 820, height: 1180 },
       deviceScaleFactor: 2,
       isMobile: true,
       hasTouch: true,
@@ -268,10 +268,27 @@ try {
     await startCabLevel(page);
     await page.waitForTimeout(1500);
     const probe = await waitForMirrorProbe(page);
-    assertMirrorSides(probe, "mobile-portrait");
-    const portraitPath = path.join(outDir, "cab-mirrors-mobile-portrait.png");
+    assertMirrorSides(probe, "tablet-portrait");
+    const portraitPath = path.join(outDir, "cab-mirrors-tablet-portrait.png");
     await page.screenshot({ path: portraitPath, fullPage: false });
     results.portrait = { path: portraitPath, hud: await readHud(page), probe };
+    await context.close();
+  }
+
+  // --- Phone portrait: the level waits behind "turn your phone", and starts once turned ---
+  {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    await page.goto(BASE, { waitUntil: "domcontentloaded" });
+    await waitForWebGL(page);
+    await page.locator(".level-card").first().click();
+    await page.locator(".rotate-screen").waitFor({ state: "visible", timeout: 10000 });
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.locator(".rotate-screen").waitFor({ state: "hidden", timeout: 10000 });
     await context.close();
   }
 
