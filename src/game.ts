@@ -97,6 +97,8 @@ export class Game {
   private cameraMode: CameraMode = loadCameraMode();
   /** Seconds into the level intro, or null when it is not running. */
   private introTime: number | null = null;
+  /** Controls have been held since before the intro, so they must not skip it. */
+  private introControlsHeld = false;
   /** Running flight between the cab and the overhead camera. */
   private flight: CabFlight | null = null;
   /** Free camera for the level intro, cab flights and the finish shot. */
@@ -458,7 +460,7 @@ export class Game {
     }
   }
 
-  private async startLevel(id: number, intro = true): Promise<void> {
+  private async startLevel(id: number): Promise<void> {
     await this.audio.resume();
     this.level = getLevel(id);
     if (!this.yard || this.yardLevelId !== this.level.id) {
@@ -481,7 +483,8 @@ export class Game {
     this.hitAt = null;
     this.drivetrain.reset();
     this.birdDistance = 0;
-    this.introTime = intro ? 0 : null;
+    this.introTime = 0;
+    this.introControlsHeld = true;
     this.flight = null;
     this.phase = "playing";
     this.tracks.reset();
@@ -519,7 +522,7 @@ export class Game {
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
     if (this.yard) this.yard.group.visible = true;
-    if (this.editorReturn === "playing") void this.startLevel(this.level.id, false);
+    if (this.editorReturn === "playing") void this.startLevel(this.level.id);
     else this.showMenu();
   }
 
@@ -528,7 +531,7 @@ export class Game {
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
     if (this.yard) this.yard.group.visible = true;
-    void this.startLevel(this.level.id || 1, this.editorReturn === "menu");
+    void this.startLevel(this.level.id || 1);
   }
 
   private rebuildTruck(): void {
@@ -612,7 +615,7 @@ export class Game {
         this.flyCamera();
         this.introTime = null;
       }
-      if (input.restart) void this.startLevel(this.level.id, false);
+      if (input.restart) void this.startLevel(this.level.id);
       if (this.flight?.advance(Math.min(0.1, elapsed))) this.flight = null;
       this.updateIntro(elapsed, input);
       this.updateBirdView(dt, input.look);
@@ -662,7 +665,13 @@ export class Game {
     // Clamp long hitches (level build, background tab) so the dock shot is never skipped.
     this.introTime += Math.min(0.25, elapsed);
     const driving = input.throttle > 0.05 || input.brake > 0.05 || Math.abs(input.steer) > 0.05 || input.handbrake;
-    if (driving) {
+    if (!driving) this.introControlsHeld = false;
+    if (driving && this.introControlsHeld) {
+      // Restarted with the throttle down: stand still until it is let go.
+      input.throttle = input.brake = input.steer = 0;
+      input.handbrake = input.wantForward = input.wantReverse = false;
+    }
+    if (driving && !this.introControlsHeld) {
       this.introTime = null;
     } else if (this.introTime >= INTRO_HOLD + INTRO_PAN) {
       this.introTime = null;
@@ -784,7 +793,7 @@ export class Game {
           <button id="btn-menu-live" class="ghost">Banor</button>
         </div>
       `;
-      panel.querySelector("#btn-again-live")?.addEventListener("click", () => void this.startLevel(this.level.id, false));
+      panel.querySelector("#btn-again-live")?.addEventListener("click", () => void this.startLevel(this.level.id));
       panel.querySelector("#btn-next-live")?.addEventListener("click", () => {
         const next = this.level.id < LEVELS.length ? this.level.id + 1 : 1;
         void this.startLevel(next);
