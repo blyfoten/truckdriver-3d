@@ -1304,6 +1304,7 @@ function shellHtml(): string {
         <p>Backa ekipaget till lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
         <div id="level-list" class="level-list"></div>
         <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>
+        <p class="credits">Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat.</p>
       </div>
     </section>
     <section class="editor-screen">

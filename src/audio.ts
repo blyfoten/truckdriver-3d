@@ -1,3 +1,5 @@
+import engineCycles from "./assets/engine-v8-cycles.json";
+import engineRecordingUrl from "./assets/engine-v8.mp3";
 import engineWorkletUrl from "./engineWorklet.js?url&no-inline";
 
 const MASTER_GAIN = 0.55;
@@ -19,6 +21,8 @@ export class GameAudio {
   private engine: AudioWorkletNode | null = null;
   private engineGain: GainNode | null = null;
   private cabFilter: BiquadFilterNode | null = null;
+  private bass: BiquadFilterNode | null = null;
+  private bite: BiquadFilterNode | null = null;
   private roadGain: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private beepTimer = 0;
@@ -49,7 +53,7 @@ export class GameAudio {
   }
 
   update(dt: number, state: EngineSoundState): void {
-    if (!this.ctx || !this.engineGain || !this.cabFilter || !this.roadGain) return;
+    if (!this.ctx || !this.engineGain || !this.cabFilter || !this.roadGain || !this.bass || !this.bite) return;
     const now = this.ctx.currentTime;
     if (this.engine) {
       this.engine.parameters.get("rpm")?.setTargetAtTime(state.rpm, now, 0.03);
@@ -57,7 +61,10 @@ export class GameAudio {
     }
     const level = (state.inCab ? 0.9 : 1) * (0.8 + 0.2 * state.load);
     this.engineGain.gain.setTargetAtTime(state.playing ? level : 0, now, 0.15);
-    this.cabFilter.frequency.setTargetAtTime(state.inCab ? 1500 : 8000, now, 0.12);
+    this.cabFilter.frequency.setTargetAtTime(state.inCab ? 1800 : 14000, now, 0.12);
+    // Off the throttle the exhaust goes soft and dull; pulling makes it deeper and sharper.
+    this.bass.gain.setTargetAtTime((state.inCab ? 5 : 3) + 3 * state.load, now, 0.1);
+    this.bite.gain.setTargetAtTime(-5 + 7 * state.load, now, 0.1);
     const roll = Math.min(1, Math.abs(state.speed) / 5);
     this.roadGain.gain.setTargetAtTime(state.playing ? roll * 0.09 : 0, now, 0.1);
 
@@ -151,9 +158,15 @@ export class GameAudio {
     cabFilter.frequency.value = 1500;
     cabFilter.Q.value = 0.4;
     cabFilter.connect(master);
+    const bass = ctx.createBiquadFilter();
+    bass.type = "lowshelf";
+    bass.frequency.value = 130;
+    const bite = ctx.createBiquadFilter();
+    bite.type = "highshelf";
+    bite.frequency.value = 900;
     const engineGain = ctx.createGain();
     engineGain.gain.value = 0;
-    engineGain.connect(cabFilter);
+    engineGain.connect(bass).connect(bite).connect(cabFilter);
 
     const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const data = noise.getChannelData(0);
@@ -173,6 +186,8 @@ export class GameAudio {
     this.master = master;
     this.engineGain = engineGain;
     this.cabFilter = cabFilter;
+    this.bass = bass;
+    this.bite = bite;
     this.roadGain = roadGain;
     this.noise = noise;
     void this.loadEngine(ctx, engineGain);
@@ -180,11 +195,23 @@ export class GameAudio {
 
   private async loadEngine(ctx: AudioContext, output: AudioNode): Promise<void> {
     try {
-      await ctx.audioWorklet.addModule(engineWorkletUrl);
+      const [recording] = await Promise.all([
+        fetch(engineRecordingUrl)
+          .then((response) => response.arrayBuffer())
+          .then((data) => ctx.decodeAudioData(data)),
+        ctx.audioWorklet.addModule(engineWorkletUrl),
+      ]);
       this.engine = new AudioWorkletNode(ctx, "truck-engine", {
         numberOfInputs: 0,
         outputChannelCount: [1],
       });
+      // Mix the exhaust and front microphones to mono.
+      const samples = new Float32Array(recording.length);
+      for (let c = 0; c < recording.numberOfChannels; c++) {
+        const channel = recording.getChannelData(c);
+        for (let i = 0; i < samples.length; i++) samples[i] += channel[i] / recording.numberOfChannels;
+      }
+      this.engine.port.postMessage({ samples, cycles: engineCycles }, [samples.buffer]);
       this.engine.connect(output);
     } catch (error) {
       // AudioWorklet needs https (or localhost). The game stays playable without engine sound.

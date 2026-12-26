@@ -391,6 +391,8 @@ h1, h2 {
 }
 h1 { font-size: 48px; }
 .menu-card p { color: var(--muted); line-height: 1.45; }
+.menu-card p.credits { margin: 12px 0 0; font-size: 11px; }
+.credits a { color: inherit; }
 .level-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px; margin-top: 16px; }
 .level-card {
   text-align: left;

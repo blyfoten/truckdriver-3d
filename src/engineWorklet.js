@@ -1,51 +1,23 @@
 /**
- * Diesel V8 synthesised one combustion at a time (AudioWorklet, no samples).
+ * Plays a recorded V8 diesel one engine cycle at a time (AudioWorklet).
  *
- * Every combustion sends a pressure pulse into the exhaust pipe of its cylinder bank. The
- * cross-plane firing order hits the two banks unevenly, which gives the V8 its off-beat rumble.
- * Injector clatter, block knock, turbo and intake noise are added on top.
+ * The recording contains a rev-down and a long idle, and every cycle (two crank turns, eight
+ * combustions) is marked. We play consecutive cycles recorded near the wanted engine speed.
+ * When the recording drifts away from that speed we cross-fade, in phase, to another cycle that
+ * fits. Real cycles are only ever resampled slightly, so nothing sounds like a sped-up loop.
  * Plain JS because it is loaded as a separate worklet module.
  */
-const CYLINDERS = 8;
-/** Bank (0 left, 1 right) of each combustion in firing order 1-5-4-2-6-3-7-8. */
-const BANK = [0, 1, 0, 0, 1, 0, 1, 1];
-/** Small fixed differences between cylinders keep the idle from sounding like a tone. */
-const STRENGTH = [1, 0.9, 1.07, 0.94, 1.1, 0.88, 1.03, 0.96];
-const TIMING = [0, 0.03, -0.02, 0.015, -0.03, 0.02, 0.01, -0.015];
 
-class Pipe {
-  /** Exhaust pipe: a delay line whose open end reflects the pulse back inverted and duller. */
-  constructor(ms, reflect) {
-    this.buffer = new Float32Array(Math.round((ms / 1000) * sampleRate));
-    this.at = 0;
-    this.low = 0;
-    this.reflect = reflect;
-  }
-  tick(x) {
-    this.low += (this.buffer[this.at] - this.low) * 0.22;
-    const y = x - this.reflect * this.low;
-    this.buffer[this.at] = y;
-    this.at = (this.at + 1) % this.buffer.length;
-    return y;
-  }
-}
-
-class Band {
-  /** State-variable filter; returns the band-pass output. */
-  constructor(hz, q) {
-    this.f = 2 * Math.sin((Math.PI * hz) / sampleRate);
-    this.d = 1 / q;
-    this.l = 0;
-    this.b = 0;
-  }
-  tick(x) {
-    this.l += this.f * this.b;
-    this.b += this.f * (x - this.l - this.d * this.b);
-    return this.b;
-  }
-}
-
-const decay = (ms) => Math.exp(-1000 / (ms * sampleRate));
+/**
+ * Recorded rpm per game rpm. The recorded 12.8 l engine idles at about 690 rpm; playing it
+ * slower gives the deeper note of a larger engine idling at 550.
+ */
+const RPM_SCALE = 1.25;
+/** Keep following the recording while its speed is within this fraction of the wanted one. */
+const TOLERANCE = 0.09;
+const CANDIDATES = 10;
+/** Cross-fade length as a fraction of a cycle. */
+const FADE = 0.35;
 
 class EngineProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() {
@@ -57,97 +29,106 @@ class EngineProcessor extends AudioWorkletProcessor {
 
   constructor() {
     super();
-    this.cycle = 0;
-    this.nextFire = 0;
+    this.samples = null;
     this.rpm = 550;
     this.load = 0;
-    this.spool = 0;
-    this.turboPhase = 0;
-    this.long = [0, 0];
-    this.short = [0, 0];
-    this.pipes = [new Pipe(4.1, 0.62), new Pipe(5.3, 0.62)];
-    this.clatter = 0;
-    this.knock = 0;
-    this.clatterLow = new Band(1500, 1.6);
-    this.clatterHigh = new Band(3300, 2.2);
-    this.block = new Band(330, 4);
-    this.body = new Band(88, 1.4);
-    // Pipe and cab-panel resonances: the growl that is still audible on small speakers.
-    this.growlLow = new Band(420, 1.3);
-    this.growlHigh = new Band(880, 1.5);
-    this.intake = new Band(750, 0.8);
-    this.muffler1 = 0;
-    this.muffler2 = 0;
-    this.dcIn = 0;
-    this.dcOut = 0;
-    this.kLong = decay(9);
-    this.kShort = decay(1.6);
-    this.kClatter = decay(3.2);
-    this.kKnock = decay(5);
+    this.phase = 0;
+    this.voice = null;
+    this.old = null;
+    this.clock = 0;
+    this.port.onmessage = (event) => this.setRecording(event.data);
+  }
+
+  /** `cycles` holds [start s, duration s, rms] per engine cycle, in recording order. */
+  setRecording({ samples, cycles }) {
+    this.cycles = cycles.map(([start, duration, rms], i) => {
+      const next = cycles[i + 1];
+      const rpm = 120 / duration;
+      // Even out random level differences, but keep the engine louder at higher revs.
+      const level = 0.068 + 0.057 * Math.min(1, Math.max(0, (rpm - 700) / 1200));
+      return {
+        start: start * sampleRate,
+        length: duration * sampleRate,
+        rpm,
+        gain: Math.min(2, Math.max(0.5, level / rms)),
+        joined: Boolean(next) && Math.abs(next[0] - start - duration) < 0.002,
+        used: -1e9,
+      };
+    });
+    this.samples = samples;
+    this.voice = this.pick(this.rpm * RPM_SCALE);
+  }
+
+  /** A cycle close to the wanted speed that has not been heard for a while. */
+  pick(want) {
+    const ranked = this.cycles
+      .map((cycle, index) => ({ index, off: Math.abs(Math.log(cycle.rpm / want)) }))
+      .sort((a, b) => a.off - b.off)
+      .slice(0, CANDIDATES);
+    let best = ranked[0].index;
+    let bestScore = Infinity;
+    for (const { index, off } of ranked) {
+      const age = this.clock - this.cycles[index].used;
+      const score = off + 0.5 / (1 + age) + Math.random() * 0.04;
+      if (score < bestScore) [best, bestScore] = [index, score];
+    }
+    return this.enter(best);
+  }
+
+  enter(index) {
+    this.cycles[index].used = this.clock;
+    return { index, cycle: this.cycles[index] };
+  }
+
+  nextCycle() {
+    this.clock += 1;
+    const want = this.rpm * RPM_SCALE;
+    const { index, cycle } = this.voice;
+    const next = cycle.joined ? this.cycles[index + 1] : null;
+    if (next && Math.abs(next.rpm / want - 1) < TOLERANCE) {
+      this.voice = this.enter(index + 1);
+      this.old = null;
+    } else {
+      this.old = this.voice;
+      this.voice = this.pick(want);
+    }
+  }
+
+  read(cycle, phase) {
+    const at = cycle.start + phase * cycle.length;
+    const i = Math.floor(at);
+    const f = at - i;
+    const s = this.samples;
+    const a = s[i - 1] ?? 0;
+    const b = s[i] ?? 0;
+    const c = s[i + 1] ?? 0;
+    const d = s[i + 2] ?? 0;
+    // Cubic Hermite interpolation
+    const value = b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
+    return value * cycle.gain;
   }
 
   process(_inputs, outputs, parameters) {
+    if (!this.samples) return true;
     const out = outputs[0][0];
-    const rpmTarget = parameters.rpm[0];
-    const loadTarget = parameters.load[0];
-    const smooth = 1 - decay(35);
-    const spoolRate = 1 - decay(700);
-
+    const smooth = 1 - Math.exp(-1 / (0.03 * sampleRate));
     for (let i = 0; i < out.length; i++) {
-      this.rpm += (rpmTarget - this.rpm) * smooth;
-      this.load += (loadTarget - this.load) * smooth;
-      const load = this.load;
-      const rev = Math.min(1, Math.max(0, (this.rpm - 500) / 1300));
-      this.spool += (load * (0.35 + 0.65 * rev) - this.spool) * spoolRate;
-
-      // One four-stroke cycle is two crank turns, with eight combustions.
-      this.cycle += (this.rpm / 120 / sampleRate) * CYLINDERS;
-      if (this.cycle >= CYLINDERS) {
-        this.cycle -= CYLINDERS;
-        this.nextFire = 0;
+      this.rpm += (parameters.rpm[0] - this.rpm) * smooth;
+      this.load += (parameters.load[0] - this.load) * smooth;
+      this.phase += this.rpm / 120 / sampleRate;
+      if (this.phase >= 1) {
+        this.phase -= 1;
+        this.nextCycle();
       }
-      if (this.nextFire < CYLINDERS && this.cycle >= this.nextFire + 0.05 + TIMING[this.nextFire]) {
-        const n = this.nextFire++;
-        const hit = STRENGTH[n] * (0.93 + Math.random() * 0.14);
-        const push = hit * (0.8 + 0.3 * load);
-        this.long[BANK[n]] += push;
-        this.short[BANK[n]] += push;
-        this.clatter = hit;
-        this.knock = hit * (0.6 + 0.5 * load);
+      let value = this.read(this.voice.cycle, this.phase);
+      if (this.old && this.phase < FADE) {
+        const mix = 0.5 - 0.5 * Math.cos((this.phase / FADE) * Math.PI);
+        // The outgoing voice carries on past the end of its cycle.
+        value = value * mix + this.read(this.old.cycle, 1 + this.phase) * (1 - mix);
       }
-
-      const noise = Math.random() * 2 - 1;
-      let exhaust = 0;
-      for (let b = 0; b < 2; b++) {
-        this.long[b] *= this.kLong;
-        this.short[b] *= this.kShort;
-        const pulse = this.long[b] - this.short[b];
-        exhaust += this.pipes[b].tick(pulse * (1 + noise * (0.12 + 0.3 * load)));
-      }
-      // Muffler: opens up as the engine works harder.
-      const open = Math.min(0.5, (2 * Math.PI * (420 + 900 * load + 350 * rev)) / sampleRate);
-      this.muffler1 += (exhaust - this.muffler1) * open;
-      this.muffler2 += (this.muffler1 - this.muffler2) * open;
-
-      this.clatter *= this.kClatter;
-      this.knock *= this.kKnock;
-      const tick = noise * this.clatter;
-      const clatter = this.clatterLow.tick(tick) * 0.5 + this.clatterHigh.tick(tick) * 0.32;
-      const block = this.block.tick(this.knock * (0.7 + 0.3 * noise));
-      const air = this.intake.tick(noise) * (0.012 + 0.09 * this.spool);
-      this.turboPhase += (1900 + 5200 * this.spool) / sampleRate;
-      if (this.turboPhase >= 1) this.turboPhase -= 1;
-      const turbo = Math.sin(this.turboPhase * 2 * Math.PI) * this.spool * this.spool * 0.018;
-
-      const growl =
-        (this.growlLow.tick(exhaust) * 1.5 + this.growlHigh.tick(exhaust) * 1.6) * (0.6 + 0.6 * load);
-      const raw = (this.muffler2 * 0.8 + this.body.tick(this.muffler2) * 0.25) * (1 - 0.35 * rev) + growl;
-      // Remove the constant pressure so only the pulsation is heard.
-      this.dcOut = raw - this.dcIn + 0.9985 * this.dcOut;
-      this.dcIn = raw;
-      // The offset makes the clipping asymmetric, which adds even harmonics like a real exhaust.
-      const rumble = Math.tanh(this.dcOut * (1.5 + 0.7 * load) + 0.25) - 0.245;
-      out[i] = 0.42 * rumble + clatter * (0.75 - 0.2 * load) + block * 0.4 + air + turbo;
+      // Pulling hard compresses the peaks a little and makes the engine fuller.
+      const drive = 2.2 + 1.6 * this.load;
+      out[i] = Math.tanh(value * drive) * (0.8 + 0.1 * this.load);
     }
     return true;
   }
