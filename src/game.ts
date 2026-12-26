@@ -15,11 +15,20 @@ import {
   integrateRig,
   semiArticulationLimit,
   semiArticulationWarn,
-  trailerCenter,
   tractorCenter,
+  trailerRear,
 } from "./physics";
 import { createFittedRig } from "./spawnFit";
-import { loadBest, loadMute, saveBest, saveMute } from "./storage";
+import {
+  loadBest,
+  loadBirdView,
+  loadCameraMode,
+  loadMute,
+  saveBest,
+  saveBirdView,
+  saveCameraMode,
+  saveMute,
+} from "./storage";
 import { EditorMarks } from "./editorMarks";
 import {
   PRESETS,
@@ -32,8 +41,34 @@ import {
 import { TireTracks } from "./tracks";
 import { mirrorHousingTexture, realisticSkyTexture } from "./textures";
 import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
-import type { CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
-import { buildYard, updateDockZone, type YardBuild } from "./yard";
+import type { BirdView, CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
+import { buildYard, disposeYard, updateDockZone, type YardBuild } from "./yard";
+
+/** Level intro: hold over the dock, pan to the truck, then (cab view only) fly into the cab. Seconds. */
+const INTRO_HOLD = 1.6;
+const INTRO_PAN = 1.5;
+const INTRO_FLY = 1.5;
+/** Fraction of the fly-in after which the cab interior replaces the exterior shell. */
+const INTRO_INSIDE = 0.8;
+/** Distance (m) the rig must leave a collision point before a new hit is penalised. */
+const COLLISION_RELEASE = 0.4;
+
+/** Automatic overhead view, and how far the player may move away from it. */
+const BIRD_DEFAULT: BirdView = { yaw: 0, tilt: Math.atan2(38, 21), zoom: 1 };
+const BIRD_TILT = { min: 0.45, max: 1.5 };
+const BIRD_ZOOM = { min: 0.2, max: 1.6 };
+const BIRD_DIR = birdDirection(BIRD_DEFAULT);
+
+/** Unit vector from the point being watched to the overhead camera. */
+function birdDirection(view: BirdView): THREE.Vector3 {
+  const flat = Math.cos(view.tilt);
+  return new THREE.Vector3(Math.sin(view.yaw) * flat, Math.sin(view.tilt), -Math.cos(view.yaw) * flat);
+}
+
+function smooth(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
 
 export class Game {
   private readonly renderer: THREE.WebGLRenderer;
@@ -58,11 +93,21 @@ export class Game {
   private prevRig: RigState = createRig(0, 0, 0, 0, "semitrailer");
   private score: ScoreState = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
   private phase: GamePhase = "menu";
-  private cameraMode: CameraMode = "cab";
+  private cameraMode: CameraMode = loadCameraMode();
+  /** Seconds into the level intro, or null when it is not running. */
+  private introTime: number | null = null;
+  /** Free camera for the level intro and the finish shot. */
+  private readonly cineCam = new THREE.PerspectiveCamera(50, 1, 0.06, 380);
+  private readonly birdFocus = new THREE.Vector3();
+  private birdDistance = 0;
+  private birdView: BirdView = loadBirdView(BIRD_DEFAULT);
+  /** Smoothed copy of birdView that the camera actually uses. */
+  private birdNow: BirdView = { ...this.birdView };
+  private hitAt: { x: number; z: number } | null = null;
+  private yardLevelId = LEVELS[0].id;
   private lookYaw = 0;
   private holdDock = 0;
   private collisionFlash = 0;
-  private collisionCool = 0;
   private distance = 0;
   private muted = loadMute();
   private rigConfig: RigConfig = loadRigConfig();
@@ -221,7 +266,7 @@ export class Game {
     this.renderer.render(this.scene, side === "left" ? this.leftMirrorCam : this.rightMirrorCam);
     this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
     this.renderer.setRenderTarget(null);
-    this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
+    this.truck.cabInterior.visible = this.insideCab();
 
     // WebGL RT origin is bottom-left; x increases rightward in camera view (unflipped).
     // Outer flank in camera space: left cam → lower x (world driver-left); right cam → higher x.
@@ -322,6 +367,10 @@ export class Game {
     this.root.querySelector("#btn-camera")?.addEventListener("click", () => {
       this.input.cameraPressed = true;
     });
+    const zoomBy = (factor: number) => this.adjustBirdView({ zoom: this.birdView.zoom * factor });
+    this.root.querySelector("#btn-zoom-in")?.addEventListener("click", () => zoomBy(0.8));
+    this.root.querySelector("#btn-zoom-out")?.addEventListener("click", () => zoomBy(1.25));
+    this.root.querySelector("#btn-view-reset")?.addEventListener("click", () => this.resetBirdView());
     this.root.querySelector("#btn-restart")?.addEventListener("click", () => {
       this.input.restartPressed = true;
     });
@@ -336,20 +385,9 @@ export class Game {
     this.root.querySelector("#btn-editor-menu")?.addEventListener("click", () => this.openEditor());
     this.root.querySelector("#btn-editor-back")?.addEventListener("click", () => this.closeEditor());
     this.root.querySelector("#btn-editor-drive")?.addEventListener("click", () => this.proveRig());
-    this.root.querySelectorAll<HTMLButtonElement>("[data-level]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const id = Number(btn.dataset.level);
-        void this.startLevel(id);
-      });
+    this.root.addEventListener("pointerdown", () => {
+      this.introTime = null;
     });
-    this.root.querySelector("#btn-again")?.addEventListener("click", () => {
-      void this.startLevel(this.level.id);
-    });
-    this.root.querySelector("#btn-next")?.addEventListener("click", () => {
-      const next = this.level.id < LEVELS.length ? this.level.id + 1 : 1;
-      void this.startLevel(next);
-    });
-    this.root.querySelector("#btn-complete-menu")?.addEventListener("click", () => this.showMenu());
     const bindSlider = (id: string, key: keyof RigConfig) => {
       this.root.querySelector<HTMLInputElement>(id)?.addEventListener("input", (event) => {
         const value = Number((event.target as HTMLInputElement).value);
@@ -368,12 +406,6 @@ export class Game {
       const checked = (event.target as HTMLInputElement).checked;
       this.applyEditorConfig({ ...this.rigConfig, tireTracks: checked });
     });
-    this.root.querySelector<HTMLInputElement>("#rig-type-semi")?.addEventListener("change", () => {
-      this.applyEditorConfig({ ...this.rigConfig, rigType: "semitrailer" });
-    });
-    this.root.querySelector<HTMLInputElement>("#rig-type-dolly")?.addEventListener("change", () => {
-      this.applyEditorConfig({ ...this.rigConfig, rigType: "dolly" });
-    });
     this.root.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const preset = PRESETS.find((item) => item.id === btn.dataset.preset);
@@ -385,6 +417,7 @@ export class Game {
 
   private showMenu(): void {
     this.phase = "menu";
+    this.introTime = null;
     this.marks.group.visible = false;
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
@@ -413,22 +446,29 @@ export class Game {
     }
   }
 
-  private async startLevel(id: number): Promise<void> {
+  private async startLevel(id: number, intro = true): Promise<void> {
     await this.audio.resume();
     this.level = getLevel(id);
-    if (this.yard) this.scene.remove(this.yard.group);
-    this.yard = buildYard(this.level);
-    this.scene.add(this.yard.group);
+    if (!this.yard || this.yardLevelId !== this.level.id) {
+      if (this.yard) {
+        this.scene.remove(this.yard.group);
+        disposeYard(this.yard);
+      }
+      this.yard = buildYard(this.level);
+      this.yardLevelId = this.level.id;
+      this.scene.add(this.yard.group);
+    }
     // Shift long rigs forward so the trailer never spawns through concrete walls.
     this.rig = createFittedRig(this.level, this.rigConfig.rigType);
     this.prevRig = { ...this.rig };
     this.score = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
     this.holdDock = 0;
     this.collisionFlash = 0;
-    this.collisionCool = 0;
     this.distance = 0;
     this.lookYaw = 0;
-    this.cameraMode = "cab";
+    this.hitAt = null;
+    this.birdDistance = 0;
+    this.introTime = intro ? 0 : null;
     this.phase = "playing";
     this.tracks.reset();
     this.tracks.group.visible = true;
@@ -445,6 +485,7 @@ export class Game {
   private openEditor(): void {
     this.editorReturn = this.phase === "playing" || this.phase === "complete" ? "playing" : "menu";
     this.phase = "editor";
+    this.introTime = null;
     this.root.classList.remove("menu", "playing", "complete");
     this.root.classList.add("editor");
     if (this.yard) this.yard.group.visible = false;
@@ -463,7 +504,7 @@ export class Game {
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
     if (this.yard) this.yard.group.visible = true;
-    if (this.editorReturn === "playing") void this.startLevel(this.level.id);
+    if (this.editorReturn === "playing") void this.startLevel(this.level.id, false);
     else this.showMenu();
   }
 
@@ -472,7 +513,7 @@ export class Game {
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
     if (this.yard) this.yard.group.visible = true;
-    void this.startLevel(this.level.id || 1);
+    void this.startLevel(this.level.id || 1, this.editorReturn === "menu");
   }
 
   private rebuildTruck(): void {
@@ -512,10 +553,10 @@ export class Game {
     setText("#val-dolly-overhang", `${this.rigConfig.dollyTrailerOverhang.toFixed(2)} m`);
     const tracks = this.root.querySelector<HTMLInputElement>("#rig-tracks");
     if (tracks) tracks.checked = this.rigConfig.tireTracks;
-    const semiRadio = this.root.querySelector<HTMLInputElement>("#rig-type-semi");
-    const dollyRadio = this.root.querySelector<HTMLInputElement>("#rig-type-dolly");
-    if (semiRadio) semiRadio.checked = this.rigConfig.rigType === "semitrailer";
-    if (dollyRadio) dollyRadio.checked = this.rigConfig.rigType === "dolly";
+    this.root.querySelectorAll<HTMLButtonElement>("[data-preset]").forEach((btn) => {
+      const preset = PRESETS.find((item) => item.id === btn.dataset.preset);
+      btn.classList.toggle("selected", preset?.config.rigType === this.rigConfig.rigType);
+    });
     this.root.classList.toggle("dolly-mode", this.rigConfig.rigType === "dolly");
   }
 
@@ -537,7 +578,8 @@ export class Game {
 
   private frame(): void {
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastFrame) / 1000);
+    const elapsed = (now - this.lastFrame) / 1000;
+    const dt = Math.min(0.05, elapsed);
     this.lastFrame = now;
     const input = this.input.sample({ speed: this.rig.speed });
 
@@ -548,8 +590,14 @@ export class Game {
     }
 
     if (this.phase === "playing") {
-      if (input.cameraToggle) this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
-      if (input.restart) void this.startLevel(this.level.id);
+      if (input.cameraToggle) {
+        this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
+        saveCameraMode(this.cameraMode);
+        this.introTime = null;
+      }
+      if (input.restart) void this.startLevel(this.level.id, false);
+      this.updateIntro(elapsed, input);
+      this.updateBirdView(dt, input.look);
       this.updatePlay(dt, input);
     }
 
@@ -557,18 +605,25 @@ export class Game {
       for (const rotor of this.yard.rotors) {
         rotor.rotation.z -= dt * 0.55;
       }
+      this.yard.marker.visible =
+        this.phase === "playing" && (this.introTime !== null || this.cameraMode === "bird");
+      this.yard.marker.position.y = 6.2 + Math.sin(now * 0.004) * 0.6;
+      this.yard.marker.rotation.y = now * 0.001;
     }
 
     if (input.gamepadConnected !== this.lastGamepadConnected) {
       this.lastGamepadConnected = input.gamepadConnected;
       this.root.classList.toggle("gamepad", input.gamepadConnected);
-      setText(
-        ".hint",
-        input.gamepadConnected
-          ? "Handkontroll: LS styr · RT gas · LT broms/back · B/LB växel · A handbroms · RS titta · Y kamera · Select omstart"
-          : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
-      );
     }
+    const bird = this.cameraMode === "bird";
+    setText(
+      ".hint",
+      input.gamepadConnected
+        ? `Handkontroll: LS styr · RT gas · LT broms/back · B/LB växel · A handbroms · RS ${bird ? "rotera vy" : "titta"} · Y kamera · Select omstart`
+        : bird
+          ? "W/S gas · A/D styr · C kamera · Dra: rotera · Scroll: zooma · Dubbelklick: återställ · R omstart"
+          : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
+    );
 
     this.updateCameras(dt, input.look);
     this.render();
@@ -576,9 +631,18 @@ export class Game {
     this.audio.update(
       dt,
       this.rig.speed,
-      this.rig.gear === "R" && Math.abs(this.rig.speed) > 0.05,
+      this.rig.gear === "R" && this.rig.speed < -0.05,
       this.phase === "playing",
     );
+  }
+
+  private updateIntro(elapsed: number, input: ReturnType<Input["sample"]>): void {
+    if (this.introTime === null) return;
+    // Clamp long hitches (level build, background tab) so the dock shot is never skipped.
+    this.introTime += Math.min(0.25, elapsed);
+    const total = INTRO_HOLD + INTRO_PAN + (this.cameraMode === "cab" ? INTRO_FLY : 0);
+    const driving = input.throttle > 0.05 || input.brake > 0.05 || Math.abs(input.steer) > 0.05 || input.handbrake;
+    if (driving || this.introTime >= total) this.introTime = null;
   }
 
   private updatePlay(dt: number, input: ReturnType<Input["sample"]>): void {
@@ -606,19 +670,22 @@ export class Game {
     if (rigCollides(next, this.yard.colliders)) {
       this.rig = { ...this.prevRig, speed: 0, steer: next.steer, gear: next.gear };
       this.collisionFlash = 0.45;
-      if (this.collisionCool <= 0) {
+      // Leaning on the same obstacle is one collision, not a new one every moment.
+      if (!this.hitAt) {
         this.score.collisions += 1;
         this.score.time += 3;
-        this.collisionCool = 0.7;
         this.audio.collision();
       }
+      this.hitAt = { x: this.rig.x, z: this.rig.z };
     } else {
       this.distance += Math.abs(next.speed) * dt;
       this.rig = next;
       if (Math.abs(next.speed) > 0.05) this.tracks.stamp(this.rig);
+      if (this.hitAt && Math.hypot(next.x - this.hitAt.x, next.z - this.hitAt.z) > COLLISION_RELEASE) {
+        this.hitAt = null;
+      }
     }
 
-    this.collisionCool = Math.max(0, this.collisionCool - dt);
     this.collisionFlash = Math.max(0, this.collisionFlash - dt);
 
     if (this.rig.speed > 0.35) {
@@ -670,7 +737,7 @@ export class Game {
           <button id="btn-menu-live" class="ghost">Banor</button>
         </div>
       `;
-      panel.querySelector("#btn-again-live")?.addEventListener("click", () => void this.startLevel(this.level.id));
+      panel.querySelector("#btn-again-live")?.addEventListener("click", () => void this.startLevel(this.level.id, false));
       panel.querySelector("#btn-next-live")?.addEventListener("click", () => {
         const next = this.level.id < LEVELS.length ? this.level.id + 1 : 1;
         void this.startLevel(next);
@@ -687,7 +754,8 @@ export class Game {
     // lookAt keeps a right-handed camera (det > 0); interior +X is driver-left.
     const eyeF = TRACTOR.wheelbase - 0.49;
     const lateral = 0;
-    const yaw = this.rig.heading + this.lookYaw;
+    // Local +X is driver-left, so looking right (+) turns towards a smaller heading.
+    const yaw = this.rig.heading - this.lookYaw;
     const cabX = this.rig.x + Math.sin(this.rig.heading) * eyeF + Math.cos(this.rig.heading) * lateral;
     const cabZ = this.rig.z + Math.cos(this.rig.heading) * eyeF - Math.sin(this.rig.heading) * lateral;
     this.cabCam.matrixAutoUpdate = true;
@@ -701,24 +769,13 @@ export class Game {
       cabZ + Math.cos(yaw) * 14,
     );
 
-    // Gentle atmospheric haze on distant hills while keeping yard asphalt crisp
-    if (this.cameraMode === "cab" && this.phase === "playing") {
-      this.scene.fog = new THREE.Fog(0xc6daea, 95, 240);
-    } else if (!(this.scene.fog instanceof THREE.Fog)) {
-      this.scene.fog = new THREE.Fog(0xb8d0e2, 85, 220);
-    }
-
     if (this.skyDome) {
       this.skyDome.visible = this.phase !== "editor";
       this.skyDome.position.set(this.rig.x, 0, this.rig.z);
     }
 
-    const tCenter = tractorCenter(this.rig);
-    const rCenter = trailerCenter(this.rig);
-    const midX = (tCenter.x + rCenter.x) * 0.5;
-    const midZ = (tCenter.z + rCenter.z) * 0.5;
-    this.birdCam.position.set(midX + 1.5, 38, midZ - 20);
-    this.birdCam.lookAt(midX, 0.2, midZ + 3);
+    this.fitBirdCam(dt);
+    this.updateCineCam();
 
     // sideSign: -1 left / +1 right in placeMirrorCam yaw math. Local +X is driver-left
     // (headingRight), so left cam uses sideSign -1 to splay outward along +X.
@@ -726,7 +783,7 @@ export class Game {
     this.placeMirrorCam(this.rightMirrorCam, this.truck.rightMirrorAnchor, 1);
     this.publishMirrorProbe();
 
-    this.truck.cabInterior.visible = this.cameraMode === "cab" && this.phase === "playing";
+    this.truck.cabInterior.visible = this.insideCab();
 
     if (this.phase === "editor") {
       const w = this.root.clientWidth || 1;
@@ -763,6 +820,138 @@ export class Game {
       this.sideCam.position.set(-22, yBase + 0.12, midZ + zShift);
       this.sideCam.lookAt(0, yBase, midZ + zShift);
     }
+  }
+
+  /** Progress 0..1 of the final fly-in to the cab. */
+  private flyProgress(): number {
+    if (this.introTime === null) return 1;
+    return clamp((this.introTime - INTRO_HOLD - INTRO_PAN) / INTRO_FLY, 0, 1);
+  }
+
+  private insideCab(): boolean {
+    return this.phase === "playing" && this.cameraMode === "cab" && smooth(this.flyProgress()) >= INTRO_INSIDE;
+  }
+
+  private updateBirdView(dt: number, look: number): void {
+    const gesture = this.input.takeCameraGesture();
+    if (this.cameraMode !== "bird" || this.introTime !== null) return;
+    if (gesture.reset) this.resetBirdView();
+    // Q/E and the right stick set `look`; a drag also feeds it, but the drag itself is exact.
+    const turn = gesture.dx !== 0 ? gesture.dx * 0.006 : this.input.lookHeld ? look * dt * 1.4 : 0;
+    if (turn !== 0 || gesture.dy !== 0 || gesture.zoom !== 1) {
+      this.adjustBirdView({
+        yaw: this.birdView.yaw + turn,
+        tilt: this.birdView.tilt + gesture.dy * 0.005,
+        zoom: this.birdView.zoom * gesture.zoom,
+      });
+    }
+  }
+
+  private adjustBirdView(change: Partial<BirdView>): void {
+    const view = { ...this.birdView, ...change };
+    view.tilt = clamp(view.tilt, BIRD_TILT.min, BIRD_TILT.max);
+    view.zoom = clamp(view.zoom, BIRD_ZOOM.min, BIRD_ZOOM.max);
+    this.birdView = view;
+    saveBirdView(view);
+  }
+
+  private resetBirdView(): void {
+    // Unwind whole turns so the camera takes the short way back.
+    this.birdNow.yaw = wrapAngle(this.birdNow.yaw);
+    this.adjustBirdView(BIRD_DEFAULT);
+  }
+
+  /** Overhead camera that keeps the whole rig and the dock in the part of the screen the HUD leaves free. */
+  private fitBirdCam(dt: number): void {
+    const w = this.root.clientWidth || 1;
+    const h = this.root.clientHeight || 1;
+    const nose = tractorCenter(this.rig);
+    const fwd = headingForward(this.rig.heading);
+    const rear = trailerRear(this.rig);
+    const out = headingForward(this.level.dock.heading);
+    const points = [
+      [nose.x + fwd.x * 3.5, nose.z + fwd.z * 3.5],
+      [this.rig.x, this.rig.z],
+      [rear.x, rear.z],
+      [this.level.dock.x - out.x * 2, this.level.dock.z - out.z * 2],
+    ].map(([x, z]) => new THREE.Vector3(x, 0.5, z));
+
+    const ease = this.birdDistance === 0 ? 1 : 1 - Math.exp(-12 * dt);
+    for (const key of ["yaw", "tilt", "zoom"] as const) {
+      this.birdNow[key] += (this.birdView[key] - this.birdNow[key]) * ease;
+    }
+    const zoom = this.birdNow.zoom;
+    const dir = birdDirection(this.birdNow);
+    const right = new THREE.Vector3(-Math.cos(this.birdNow.yaw), 0, -Math.sin(this.birdNow.yaw));
+    const up = new THREE.Vector3().crossVectors(dir, right);
+    const a = points.map((p) => p.dot(right));
+    const b = points.map((p) => p.dot(up));
+    const g = points.map((p) => p.dot(dir));
+    const mid = (v: number[]) => (Math.min(...v) + Math.max(...v)) * 0.5;
+    const half = (v: number[]) => (Math.max(...v) - Math.min(...v)) * 0.5;
+
+    const touch = this.input.isTouch;
+    const hudBottom = (this.root.querySelector<HTMLElement>(".hud-top")?.offsetHeight ?? 0) + 40;
+    const bottomReserve = touch && h > w ? 230 : 105;
+    const yTop = 1 - (2 * hudBottom) / h;
+    const yBottom = -1 + (2 * bottomReserve) / h;
+    const xLimit = touch && w > h ? 0.62 : 0.86;
+    const tanV = Math.tan((this.birdCam.fov * Math.PI) / 360);
+    const tanH = tanV * (w / h);
+    const depth = Math.max(...g) - mid(g);
+    const distance = clamp(
+      depth + 2 + Math.max(half(a) / (tanH * xLimit), half(b) / (tanV * Math.max(0.25, (yTop - yBottom) * 0.5))),
+      26,
+      125,
+    );
+    const focus = new THREE.Vector3()
+      .addScaledVector(right, mid(a))
+      .addScaledVector(up, mid(b))
+      .addScaledVector(dir, mid(g));
+    // Zooming in moves the focus from "rig and dock" to the rig itself.
+    const rigMiddle = points[0].clone().add(points[2]).multiplyScalar(0.5);
+    focus.lerp(rigMiddle, clamp((1 - zoom) * 2.2, 0, 1));
+
+    const k = this.birdDistance === 0 ? 1 : 1 - Math.exp(-2.5 * dt);
+    this.birdFocus.lerp(focus, k);
+    this.birdDistance += (distance - this.birdDistance) * k;
+    const range = Math.min(170, this.birdDistance * zoom);
+    // Aim off-centre so the subject lands in the middle of the area the HUD leaves free.
+    const aim = this.birdFocus.clone().addScaledVector(up, -((yTop + yBottom) * 0.5) * range * tanV);
+    this.birdCam.position.copy(aim).addScaledVector(dir, range);
+    this.birdCam.lookAt(aim);
+  }
+
+  private updateCineCam(): void {
+    const cam = this.cineCam;
+    const dock = this.level.dock;
+    const out = headingForward(dock.heading);
+    if (this.phase === "complete") {
+      // Slow swing in front of the docked rig.
+      const angle = dock.heading - 0.75 + Math.sin(performance.now() * 0.00025) * 0.35;
+      cam.position.set(dock.x + out.x * 9 + Math.sin(angle) * 23, 11, dock.z + out.z * 9 + Math.cos(angle) * 23);
+      cam.lookAt(dock.x + out.x * 9, 1, dock.z + out.z * 9);
+      this.setCineFov(50);
+      return;
+    }
+    if (this.introTime === null) return;
+
+    const target = new THREE.Vector3(dock.x + out.x * 5, 1, dock.z + out.z * 5);
+    cam.position.copy(target).addScaledVector(BIRD_DIR, 34 - Math.min(this.introTime, INTRO_HOLD) * 2);
+    cam.lookAt(target);
+    const pan = smooth((this.introTime - INTRO_HOLD) / INTRO_PAN);
+    cam.position.lerp(this.birdCam.position, pan);
+    cam.quaternion.slerp(this.birdCam.quaternion, pan);
+    const fly = this.cameraMode === "cab" ? smooth(this.flyProgress()) : 0;
+    cam.position.lerp(this.cabCam.position, fly);
+    cam.quaternion.slerp(this.cabCam.quaternion, fly);
+    this.setCineFov(this.birdCam.fov + (this.cabCam.fov - this.birdCam.fov) * fly);
+  }
+
+  private setCineFov(fov: number): void {
+    this.cineCam.fov = fov;
+    this.cineCam.aspect = this.birdCam.aspect;
+    this.cineCam.updateProjectionMatrix();
   }
 
   private placeMirrorCam(cam: THREE.PerspectiveCamera, anchor: THREE.Object3D, side: number): void {
@@ -833,7 +1022,7 @@ export class Game {
   private render(): void {
     const w = this.root.clientWidth;
     const h = this.root.clientHeight;
-    const showMirrors = this.phase === "playing" && this.cameraMode === "cab";
+    const showMirrors = this.phase === "playing" && this.cameraMode === "cab" && this.introTime === null;
 
     if (showMirrors) {
       this.truck.cabInterior.visible = false;
@@ -848,10 +1037,13 @@ export class Game {
     const cam =
       this.phase === "editor"
         ? this.sideCam
-        : this.cameraMode === "bird" || this.phase === "menu"
-          ? this.birdCam
-          : this.cabCam;
+        : this.phase === "complete" || (this.phase === "playing" && this.introTime !== null)
+          ? this.cineCam
+          : this.cameraMode === "bird" || this.phase === "menu"
+            ? this.birdCam
+            : this.cabCam;
     if (this.phase === "menu") {
+      this.birdDistance = 0;
       this.birdCam.position.set(18, 32, -22);
       this.birdCam.lookAt(0, 0, 4);
     }
@@ -860,7 +1052,7 @@ export class Game {
       this.scene.fog.far = this.phase === "editor" ? 450 : 240;
     }
     // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
-    const hideShell = cam === this.cabCam && this.phase === "playing";
+    const hideShell = this.insideCab();
     if (hideShell) this.truck.cabShell.visible = false;
     this.renderer.autoClear = true;
     this.renderer.render(this.scene, cam);
@@ -904,7 +1096,7 @@ export class Game {
     // Flanking: mirrors share the HUD's vertical band but sit in free side gutters.
     // Stacked (full-width HUD): entire glass + labels go below the HUD bar.
     const topClearPx = canFlank ? captionReservePx + 4 : hudBottomPx + 4 + captionReservePx;
-    const bottomClearPx = short ? h * 0.3 : narrow ? h * 0.24 : h * 0.12;
+    const bottomClearPx = short ? h * (this.input.isTouch ? 0.38 : 0.3) : narrow ? h * 0.24 : h * 0.12;
     const availHPx = Math.max(72, h - topClearPx - bottomClearPx);
     if (mirrorHPx > availHPx) {
       mirrorHPx = availHPx;
@@ -975,13 +1167,17 @@ export class Game {
       this.rig.rigType === "dolly" ? JACKKNIFE_LIMIT : semiArticulationLimit();
     const jack = Math.abs(art) > artWarn;
     const jackHard = Math.abs(art) > artLimit - 0.08;
-    this.hud.classList.toggle("hidden", this.phase === "menu" || this.phase === "editor");
-    this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing");
+    this.hud.classList.toggle("hidden", this.phase !== "playing");
+    const intro = this.phase === "playing" && this.introTime !== null;
+    this.root.classList.toggle("intro", intro);
+    this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing" && !intro);
     this.root.classList.toggle("bird", this.cameraMode === "bird" || this.phase === "menu");
     this.root.classList.toggle("hit", this.collisionFlash > 0);
     this.root.classList.toggle("jack", jack);
 
     setText("#hud-level", `Bana ${this.level.id} · ${this.level.name}`);
+    setText("#intro-title", `Bana ${this.level.id} · ${this.level.name}`);
+    setText("#intro-goal", `Mål: kaj ${this.level.dock.bay}`);
     setText("#hud-time", formatTime(this.score.time));
     setText("#hud-omtag", String(this.score.omtag));
     setText("#hud-hits", String(this.score.collisions));
@@ -1049,7 +1245,7 @@ function shellHtml(): string {
         </div>
         <div class="hud-actions">
           <button id="btn-camera">Kamera</button>
-          <button id="btn-gear">Växel</button>
+          <button id="btn-gear" class="wide-only">Växel</button>
           <button id="btn-restart">Omstart</button>
           <button id="btn-mute">Ljud på</button>
           <button id="btn-editor">Ekipage</button>
@@ -1058,34 +1254,43 @@ function shellHtml(): string {
       </div>
       <div class="hud-drive">
         <div><span>Växel</span><strong id="hud-gear">D  Fram</strong></div>
-        <div><span>Styrvinkel</span><strong id="hud-steer">0°</strong></div>
+        <div class="wide-only"><span>Styrvinkel</span><strong id="hud-steer">0°</strong></div>
         <div><span>Ledvinkel</span><strong id="hud-art">0°</strong></div>
-        <div><span>Kamera</span><strong id="hud-cam">Hyttvy</strong></div>
-        <div><span>Lastkaj</span><strong id="hud-dock">Kaj</strong></div>
+        <div class="wide-only"><span>Kamera</span><strong id="hud-cam">Hyttvy</strong></div>
+        <div class="dock-stat"><span>Lastkaj</span><strong id="hud-dock">Kaj</strong></div>
       </div>
       <div id="hud-warn" class="warn"></div>
     </header>
+    <div class="view-controls">
+      <button id="btn-zoom-in" aria-label="Zooma in" title="Zooma in">+</button>
+      <button id="btn-zoom-out" aria-label="Zooma ut" title="Zooma ut">−</button>
+      <button id="btn-view-reset" aria-label="Återställ vy" title="Återställ vy">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+      </button>
+    </div>
     <div class="mirrors-caption cab-only"><span>Vänster spegel</span><span>Höger spegel</span></div>
     <div class="touch">
-      <div class="steer-pad" data-steer>
-        <div class="wheel-indicator"></div>
-        <span class="steer-label">Styr</span>
+      <div class="steer-pad" data-steer aria-label="Styr">
+        <svg class="wheel-indicator" viewBox="0 0 100 100" aria-hidden="true">
+          <circle cx="50" cy="50" r="43" />
+          <circle cx="50" cy="50" r="11" />
+          <path d="M39 50H7M61 50h32M50 61v32" />
+          <path class="wheel-top" d="M42 7.8a43 43 0 0 1 16 0" />
+        </svg>
       </div>
-      <div class="drive-pad" data-drive>
-        <div class="drive-zones">
-          <span>Fram</span>
-          <span>Back</span>
-        </div>
+      <div class="drive-pad" data-drive aria-label="Gas: dra uppåt för fram, nedåt för back">
+        <svg class="drive-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6" /></svg>
+        <svg class="drive-arrow down" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
         <div class="drive-indicator"></div>
-        <span class="drive-label">Gas</span>
       </div>
     </div>
+    <div class="intro-banner"><strong id="intro-goal"></strong><span id="intro-title"></span><small>Tryck för att hoppa över</small></div>
     <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds</p>
     <section class="menu-screen">
       <div class="menu-card">
         <p class="eyebrow">Industrigård · Sverige</p>
         <h1>Backa Lastbil 3D</h1>
-        <p>Backa semitrailern mot lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
+        <p>Backa ekipaget till lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
         <div id="level-list" class="level-list"></div>
         <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>
       </div>
@@ -1097,16 +1302,6 @@ function shellHtml(): string {
         <p class="editor-help">Dra i reglagen. Geometri, fysik och kollision uppdateras direkt.</p>
         <div class="preset-row">
           ${PRESETS.map((preset) => `<button data-preset="${preset.id}">${preset.name}</button>`).join("")}
-        </div>
-        <div class="rig-type-toggle">
-          <label>
-            <input type="radio" name="rig-type" value="semitrailer" id="rig-type-semi" />
-            <span>Semitrailer / enkelled</span>
-          </label>
-          <label>
-            <input type="radio" name="rig-type" value="dolly" id="rig-type-dolly" />
-            <span>Släp med dolly (2 leder)</span>
-          </label>
         </div>
         ${sliderHtml("rig-wheelbase", "Axelavstånd lastbil", RIG_LIMITS.wheelbase)}
         ${sliderHtml("rig-hitch", "Kopplingspunkt / överhäng", RIG_LIMITS.hitchFromRearAxle)}

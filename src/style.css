@@ -140,7 +140,7 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
 
 .warn {
   position: absolute;
-  top: 86px;
+  top: 108px;
   left: 50%;
   transform: translateX(-50%);
   min-height: 1em;
@@ -183,127 +183,128 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   .mirrors-caption span { padding: 2px 5px; }
 }
 
+.intro-banner {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(12% + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+.intro-banner strong {
+  display: block;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: clamp(34px, 6vw, 56px);
+  line-height: 1.05;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.intro-banner span { display: block; font-size: 17px; }
+.intro-banner small { display: block; margin-top: 8px; font-size: 12px; color: var(--muted); }
+#app.intro .intro-banner { display: block; }
+#app.intro .hud-top, #app.intro .hud-drive, #app.intro .hint, #app.intro .warn { display: none; }
+/* Kept hit-testable so a thumb already on a control can start driving and end the intro. */
+#app.intro .touch { opacity: 0; }
+
+/* Zoom / reset buttons for the overhead view. */
+.view-controls {
+  display: none;
+  position: absolute;
+  right: calc(14px + env(safe-area-inset-right, 0px));
+  top: calc(120px + env(safe-area-inset-top, 0px));
+  flex-direction: column;
+  gap: 8px;
+}
+#app.playing.bird:not(.intro) .view-controls { display: flex; }
+.view-controls button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(10, 14, 20, 0.45);
+  font-size: 24px;
+  line-height: 1;
+}
+.view-controls svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Touch controls: faint outlines at rest, brighter while held. */
 .touch {
   display: none;
   position: absolute;
-  left: calc(24px + env(safe-area-inset-left, 0px));
-  right: calc(24px + env(safe-area-inset-right, 0px));
-  bottom: calc(78px + env(safe-area-inset-bottom, 0px));
+  left: calc(18px + env(safe-area-inset-left, 0px));
+  right: calc(18px + env(safe-area-inset-right, 0px));
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
   justify-content: space-between;
+  align-items: flex-end;
   pointer-events: none;
   touch-action: none;
+  transition: opacity 200ms ease;
 }
-.steer-pad, .drive-pad { pointer-events: auto; touch-action: none; }
-.steer-pad {
-  width: 140px;
-  height: 140px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: 50%;
+.steer-pad, .drive-pad {
+  --pad-h: 150px;
   position: relative;
-  display: grid;
-  place-items: center;
-  margin-left: 12px;
+  pointer-events: auto;
+  touch-action: none;
+  height: var(--pad-h);
+  opacity: 0.5;
+  background: rgba(10, 14, 20, 0.22);
+  transition: opacity 140ms ease, background 140ms ease;
 }
-.steer-pad::before {
-  content: "";
-  position: absolute;
-  inset: 8px;
-  border: 2px solid var(--line);
-  border-radius: 50%;
-}
-.steer-pad .wheel-indicator {
-  position: absolute;
+.steer-pad.active, .drive-pad.active { opacity: 0.95; background: rgba(10, 14, 20, 0.36); }
+.steer-pad { width: var(--pad-h); border-radius: 50%; }
+.wheel-indicator {
+  display: block;
   width: 100%;
   height: 100%;
   pointer-events: none;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
 }
-.steer-pad .wheel-indicator::before,
-.steer-pad .wheel-indicator::after {
-  content: "";
+.wheel-indicator .wheel-top { stroke: var(--amber); stroke-width: 6; }
+.drive-pad {
+  width: 74px;
+  border-radius: 37px;
+  border: 2px solid rgba(255, 255, 255, 0.75);
+}
+.drive-arrow {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  width: 26px;
+  margin-left: -13px;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.drive-arrow.down { top: auto; bottom: 8px; }
+.drive-indicator {
   position: absolute;
   left: 50%;
   top: 50%;
+  width: 50px;
+  height: 50px;
   transform: translate(-50%, -50%);
-  background: var(--amber);
-}
-.steer-pad .wheel-indicator::before {
-  width: 4px;
-  height: 60px;
-}
-.steer-pad .wheel-indicator::after {
-  width: 60px;
-  height: 4px;
-}
-.steer-pad .steer-label {
-  position: absolute;
-  bottom: -22px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.drive-pad {
-  width: 100px;
-  height: 160px;
-  border: 1px solid var(--line);
-  background: var(--panel);
-  border-radius: 8px;
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-.drive-pad .drive-zones {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  transition: transform 60ms ease-out, background 100ms;
   pointer-events: none;
 }
-.drive-pad .drive-zones span {
-  flex: 1;
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  opacity: 0.7;
-}
-.drive-pad .drive-zones span:first-child { color: #4ca564; }
-.drive-pad .drive-zones span:last-child { color: #c97733; }
-.drive-pad .drive-indicator {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 56px;
-  height: 8px;
-  background: var(--line);
-  border-radius: 4px;
-  transition: top 50ms ease-out, background 100ms;
-}
-.drive-pad .drive-indicator.forward { background: #4ca564; }
-.drive-pad .drive-indicator.reverse { background: #c97733; }
-.drive-pad .drive-label {
-  position: absolute;
-  bottom: -22px;
-  left: 50%;
-  transform: translateX(-50%);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--muted);
-  white-space: nowrap;
-}
+.drive-indicator.forward { background: #57c777; }
+.drive-indicator.reverse { background: #f0a23c; }
 
 .hint {
+  white-space: nowrap;
   position: absolute;
   left: 50%;
   bottom: 4px;
@@ -318,7 +319,9 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   position: absolute;
   inset: 0;
   display: none;
-  place-items: center;
+  place-items: safe center;
+  overflow-y: auto;
+  touch-action: pan-y;
   background: linear-gradient(180deg, rgba(10,14,20,0.28), rgba(10,14,20,0.62));
   padding: 20px;
 }
@@ -343,23 +346,8 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   align-self: center;
 }
 .editor-help, .editor-note { color: var(--muted); font-size: 13px; line-height: 1.4; }
-.preset-row { display: grid; gap: 6px; margin: 10px 0 12px; }
-.rig-type-toggle {
-  display: flex;
-  gap: 12px;
-  margin: 12px 0;
-  flex-wrap: wrap;
-}
-.rig-type-toggle label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.rig-type-toggle input[type="radio"] {
-  accent-color: var(--amber);
-}
+.preset-row button.selected { border-color: var(--amber); color: var(--amber); }
+.preset-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 10px 0 12px; }
 .slider-row {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -377,10 +365,17 @@ button:hover { border-color: var(--amber); background: rgba(38, 52, 68, 0.95); }
   width: min(760px, 100%);
   background: rgba(12, 18, 26, 0.88);
   border: 1px solid var(--line);
+  border-radius: 12px;
   padding: 22px;
   backdrop-filter: blur(12px);
 }
-.eyebrow {
+/* Keep the docked rig visible beside / above the result card. */
+.complete-card { width: min(400px, 100%); }
+#app.complete .complete-screen { place-items: safe center start; padding-left: max(20px, 5vw); background: linear-gradient(90deg, rgba(10,14,20,0.5), transparent 60%); }
+@media (orientation: portrait) {
+  #app.complete .complete-screen { place-items: safe end center; padding: 20px; background: none; }
+}
+.eyebrow, .menu-card p.eyebrow {
   margin: 0 0 6px;
   color: var(--amber);
   letter-spacing: 0.14em;
@@ -396,7 +391,7 @@ h1, h2 {
 }
 h1 { font-size: 48px; }
 .menu-card p { color: var(--muted); line-height: 1.45; }
-.level-list { display: grid; gap: 8px; margin-top: 16px; }
+.level-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 8px; margin-top: 16px; }
 .level-card {
   text-align: left;
   display: grid;
@@ -426,23 +421,26 @@ h1 { font-size: 48px; }
   }
   .hud-top .brand { font-size: 15px; line-height: 1.1; }
   .hud-top .muted { font-size: 10px; line-height: 1.2; }
-  .hud-actions button { padding: 4px 7px; font-size: 11px; }
+  .hud-actions button { padding: 7px 10px; font-size: 12px; }
   .stats { gap: 8px; }
   .stats > div { min-width: 3.6ch; }
   .stats span { font-size: 8px; }
   .stats strong { font-size: 15px; }
+  .wide-only { display: none; }
   h1 { font-size: 36px; }
-  .hud-drive {
-    bottom: calc(200px + env(safe-area-inset-bottom, 0px));
-    gap: 8px;
-    width: calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
-    justify-content: space-between;
+  /* Compact pill: between the thumbs in landscape, just above them in portrait (below). */
+  .hud-drive, #app.cab .hud-drive {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    gap: 16px;
+    padding: 4px 14px;
+    white-space: nowrap;
   }
-  .hud-drive strong { font-size: 16px; }
-  .touch { bottom: calc(24px + env(safe-area-inset-bottom, 0px)); align-items: flex-end; }
-  .steer-pad { margin-left: 12px; }
-  .drive-pad { margin-right: 12px; }
-  .warn { top: 58px; font-size: 16px; }
+  .hud-drive span { font-size: 9px; }
+  .hud-drive strong, #app.cab .hud-drive strong { font-size: 16px; }
+  .warn { top: 84px; font-size: 16px; }
+}
+@media (pointer: coarse) and (orientation: portrait), (max-width: 820px) and (orientation: portrait) {
+  .hud-drive, #app.cab .hud-drive { bottom: calc(184px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* Short landscape (phone sideways): slim centered HUD that leaves mirror gutters free. */
@@ -468,7 +466,7 @@ h1 { font-size: 48px; }
     gap: 3px;
     overflow: hidden;
   }
-  .hud-actions button { padding: 2px 5px; font-size: 10px; line-height: 1.2; }
+  .hud-actions button { padding: 6px 9px; font-size: 11px; line-height: 1.2; }
   .stats span { font-size: 7px; }
   .stats strong { font-size: 13px; }
   .hud-top .brand { font-size: 12px; }
@@ -479,7 +477,11 @@ h1 { font-size: 48px; }
     text-overflow: ellipsis;
     max-width: 28ch;
   }
-  .warn { top: 56px; font-size: 13px; }
+  .warn { top: 70px; font-size: 13px; }
+  .view-controls { top: calc(14px + env(safe-area-inset-top, 0px)); }
+  .steer-pad, .drive-pad { --pad-h: 124px; }
+  .menu-card { padding: 14px 18px; }
+  h1 { font-size: 28px; }
 }
 
 /* Tall / portrait phones: compact two-row header, not a full-bleed three-block stack. */

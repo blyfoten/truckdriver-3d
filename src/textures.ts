@@ -41,11 +41,19 @@ export function asphaltTexture(): THREE.CanvasTexture {
         const x = Math.random() * size;
         const y = Math.random() * size;
         const r = 18 + Math.random() * 44;
-        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-        g.addColorStop(0, Math.random() > 0.5 ? "rgba(255,255,255,0.035)" : "rgba(10,12,16,0.05)");
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        const tint = Math.random() > 0.5 ? "rgba(255,255,255,0.035)" : "rgba(10,12,16,0.05)";
+        for (const ox of [-size, 0, size]) {
+          for (const oy of [-size, 0, size]) {
+            const cx = x + ox;
+            const cy = y + oy;
+            if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+            const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+            g.addColorStop(0, tint);
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = g;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+        }
       }
       for (let i = 0; i < 12000; i++) {
         const n = 44 + Math.random() * 62;
@@ -638,11 +646,19 @@ export function grassTerrainTexture(): THREE.CanvasTexture {
         const x = rand() * size;
         const y = rand() * size;
         const r = 22 + rand() * 68;
-        const g = ctx.createRadialGradient(x, y, 2, x, y, r);
-        g.addColorStop(0, rand() > 0.5 ? "rgba(106,132,74,0.22)" : "rgba(42,60,36,0.24)");
-        g.addColorStop(1, "rgba(0,0,0,0)");
-        ctx.fillStyle = g;
-        ctx.fillRect(x - r, y - r, r * 2, r * 2);
+        const tint = rand() > 0.5 ? "rgba(106,132,74,0.22)" : "rgba(42,60,36,0.24)";
+        for (const ox of [-size, 0, size]) {
+          for (const oy of [-size, 0, size]) {
+            const cx = x + ox;
+            const cy = y + oy;
+            if (cx + r < 0 || cx - r > size || cy + r < 0 || cy - r > size) continue;
+            const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+            g.addColorStop(0, tint);
+            g.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = g;
+            ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          }
+        }
       }
       for (let i = 0; i < 6500; i++) {
         const gCol = 72 + Math.floor(rand() * 48);

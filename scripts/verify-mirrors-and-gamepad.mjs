@@ -122,7 +122,9 @@ function assertMirrorSides(probe, label) {
 
 const browser = await chromium.launch({
   headless: true,
-  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
+  executablePath: process.env.CHROME_PATH || undefined,
+  // CHROME_ARGS="--use-angle=gl-egl --ignore-gpu-blocklist" uses the real GPU (much faster).
+  args: process.env.CHROME_ARGS?.split(" ") ?? ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--ignore-gpu-blocklist"],
 });
 const results = { gamepad: null, desktop: null, mobile: null, mirrorSides: null };
 
@@ -170,13 +172,18 @@ try {
       if (!game?.placeMirrorSideMarkers || !game?.sampleMirrorAverage) {
         throw new Error("mirror marker/sample hooks missing");
       }
+      // Compare against the same view without poles, so the yard scenery cancels out.
+      game.setTrailerArticulation(0);
+      const baseLeft = game.sampleMirrorAverage("left", "full");
+      const baseRight = game.sampleMirrorAverage("right", "full");
+      const minus = (a, b) => ({ r: a.r - b.r, g: a.g - b.g, b: a.b - b.b });
       game.placeMirrorSideMarkers();
       // Re-render mirrors once with markers visible.
       game.setTrailerArticulation(0);
       // Full RT averages: rearward lookAt mirrors screen X, so flank poles land in
       // the "inner" unflipped half — full-frame magenta/cyan bias is the robust signal.
-      const left = game.sampleMirrorAverage("left", "full");
-      const right = game.sampleMirrorAverage("right", "full");
+      const left = minus(game.sampleMirrorAverage("left", "full"), baseLeft);
+      const right = minus(game.sampleMirrorAverage("right", "full"), baseRight);
       // Magenta = high R+B, low G. Cyan = high G+B, low R.
       const leftMagenta = left.r + left.b - 2 * left.g;
       const leftCyan = left.g + left.b - 2 * left.r;
@@ -200,7 +207,7 @@ try {
       );
     }
 
-    await page.evaluate(() => window.__game.setTrailerArticulation(-0.45));
+    await page.evaluate(() => window.__game.setTrailerArticulation(-0.6));
     await page.waitForFunction(() => {
       const t = document.querySelector("#hud-art")?.textContent?.trim() ?? "";
       const n = Number.parseFloat(t.replace(/[^\d.-]/g, ""));

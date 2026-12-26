@@ -948,14 +948,22 @@ export function updateTruckVisual(
   }
 }
 
+/** Dispose materials together with the textures they own. */
+export function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
+  for (const item of Array.isArray(material) ? material : [material]) {
+    for (const value of Object.values(item)) {
+      if (value instanceof THREE.Texture) value.dispose();
+    }
+    item.dispose();
+  }
+}
+
 export function disposeTruckVisual(visual: TruckVisual): void {
   visual.cabDisplays.dispose();
   visual.root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.geometry.dispose();
-      const material = obj.material;
-      if (Array.isArray(material)) material.forEach((item) => item.dispose());
-      else material.dispose();
+      disposeMaterial(obj.material);
     }
   });
 }

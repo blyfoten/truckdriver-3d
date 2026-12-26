@@ -10,7 +10,7 @@ import {
   stripeTexture,
   warehouseCladdingTexture,
 } from "./textures";
-import { createParkedTrailerMesh } from "./truckMesh";
+import { createParkedTrailerMesh, disposeMaterial } from "./truckMesh";
 import { buildLevelColliders, warehouseFacade } from "./levelColliders";
 import type { DockStatus, LevelDef, Obstacle } from "./types";
 
@@ -20,6 +20,16 @@ export interface YardBuild {
   dockMat: THREE.MeshStandardMaterial;
   colliders: Obstacle[];
   rotors: THREE.Object3D[];
+  /** Arrow above the dock, shown in the overhead views only. */
+  marker: THREE.Object3D;
+}
+
+export function disposeYard(yard: YardBuild): void {
+  yard.group.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry.dispose();
+    disposeMaterial(obj.material);
+  });
 }
 
 function seeded(seed: number): () => number {
@@ -57,7 +67,7 @@ export function buildYard(level: LevelDef): YardBuild {
   const asphalt = new THREE.MeshStandardMaterial({
     map: asphaltTexture(),
     roughness: 0.84,
-    color: 0x626a74,
+    color: 0xa7abb0,
     metalness: 0.05,
     side: THREE.DoubleSide,
   });
@@ -151,42 +161,48 @@ export function buildYard(level: LevelDef): YardBuild {
       new THREE.MeshStandardMaterial({ color: 0xe8d27a, roughness: 0.7, side: THREE.DoubleSide }),
     );
     line.rotation.x = -Math.PI / 2;
-    line.rotation.z = -guide.heading;
+    line.rotation.z = guide.heading;
     line.position.set(guide.x, 0.02, guide.z);
     group.add(line);
   }
 
+  // Painted target zone on the asphalt in front of the dock, where the trailer should end up.
+  const zoneLength = 11;
   const dockMat = new THREE.MeshStandardMaterial({
     color: 0xd08a22,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.5,
     emissive: 0x8a4e08,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.6,
     roughness: 0.6,
+    depthWrite: false,
   });
-  const dockZone = new THREE.Mesh(new THREE.PlaneGeometry(level.dock.width, 4.4), dockMat);
+  const dockZone = new THREE.Mesh(new THREE.PlaneGeometry(level.dock.width - 0.4, zoneLength), dockMat);
+  const out = headingForward(level.dock.heading);
   dockZone.rotation.x = -Math.PI / 2;
-  const back = headingForward(level.dock.heading);
+  dockZone.rotation.z = level.dock.heading;
   dockZone.position.set(
-    level.dock.x - back.x * 2.1,
-    0.03,
-    level.dock.z - back.z * 2.1,
+    level.dock.x + out.x * (zoneLength * 0.5 - 0.6),
+    0.015,
+    level.dock.z + out.z * (zoneLength * 0.5 - 0.6),
   );
-  dockZone.rotation.z = -level.dock.heading;
   group.add(dockZone);
 
-  const outline = new THREE.Mesh(
-    new THREE.RingGeometry(0.35, 0.5, 24),
-    new THREE.MeshBasicMaterial({ color: 0xf0c14a, side: THREE.DoubleSide }),
-  );
-  outline.rotation.x = -Math.PI / 2;
-  outline.position.set(level.dock.x, 0.04, level.dock.z);
-  group.add(outline);
+  const marker = new THREE.Group();
+  const markerMat = new THREE.MeshBasicMaterial({ color: 0xffc23d, fog: false });
+  const head = new THREE.Mesh(new THREE.ConeGeometry(1.5, 2.2, 4), markerMat);
+  head.rotation.x = Math.PI;
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.8, 2.2, 0.8), markerMat);
+  shaft.position.y = 2.1;
+  marker.add(head, shaft);
+  marker.position.set(level.dock.x + out.x * 5, 6.5, level.dock.z + out.z * 5);
+  marker.visible = false;
+  group.add(marker);
 
   addLamps(group, level, concrete);
   addSurroundingScenery(group, level, rotors);
 
-  return { group, dockZone, dockMat, colliders, rotors };
+  return { group, dockZone, dockMat, colliders, rotors, marker };
 }
 
 /**
@@ -512,7 +528,7 @@ export function updateDockZone(build: YardBuild, status: DockStatus): void {
   const green = new THREE.Color(0x3fbf6a);
   build.dockMat.color.copy(amber).lerp(green, t);
   build.dockMat.emissive.copy(new THREE.Color(0x8a4e08).lerp(new THREE.Color(0x1d7a3a), t));
-  build.dockMat.opacity = 0.42 + t * 0.28;
+  build.dockMat.opacity = 0.45 + t * 0.25;
 }
 
 function addWarehouse(
@@ -540,7 +556,8 @@ function addWarehouse(
       new THREE.PlaneGeometry(1.3, 0.65),
       new THREE.MeshBasicMaterial({ map: baySignTexture(bay, active) }),
     );
-    sign.position.set(x, 5.3, -0.02);
+    sign.position.set(x, 5.3, -0.05);
+    sign.rotation.y = Math.PI;
     building.add(sign);
     if (active) {
       building.add(meshBox(0.28, 1.1, 0.7, stripe, x - bayW * 0.5 - 0.2, 0.55, -0.45));
@@ -575,14 +592,21 @@ function addDockHardware(
     bumper.rotation.y = level.dock.heading;
     group.add(bumper);
   }
-  const plate = meshBox(level.dock.width, 0.08, 1.1, yellow, 0, 0.05, 0);
-  plate.position.set(level.dock.x + f.x * 0.4, 0.05, level.dock.z + f.z * 0.4);
-  plate.rotation.y = level.dock.heading;
-  group.add(plate);
-  const door = meshBox(level.dock.width - 0.3, 4.2, 0.12, darkMat, 0, 2.2, 0);
-  door.position.set(level.dock.x + f.x * 0.85, 2.2, level.dock.z + f.z * 0.85);
-  door.rotation.y = level.dock.heading;
-  group.add(door);
+  // Dock leveller and rubber-framed shelter between the trailer's stop position and the facade
+  // (the facade is 1.2 m behind the dock point; the trailer floor is at about 1.2 m).
+  const at = (back: number, lateral: number, y: number, mesh: THREE.Mesh) => {
+    mesh.position.set(level.dock.x - f.x * back + rx * lateral, y, level.dock.z - f.z * back + rz * lateral);
+    mesh.rotation.y = level.dock.heading;
+    group.add(mesh);
+  };
+  const w = level.dock.width;
+  at(1.0, 0, 0.55, meshBox(w - 0.3, 1.1, 0.4, darkMat, 0, 0, 0));
+  at(0.98, 0, 1.13, meshBox(w - 0.5, 0.06, 0.44, yellow, 0, 0, 0));
+  for (const side of [-1, 1]) at(0.95, side * (w * 0.5 + 0.05), 2.4, meshBox(0.35, 4.6, 0.5, darkMat, 0, 0, 0));
+  at(0.95, 0, 4.6, meshBox(w + 0.45, 0.5, 0.5, darkMat, 0, 0, 0));
+  // Guide lights that stay readable in the mirrors
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0x59e38a });
+  for (const side of [-1, 1]) at(0.68, side * (w * 0.5 + 0.05), 3.4, meshBox(0.16, 0.5, 0.06, lampMat, 0, 0, 0, false));
 }
 
 function obstacleMesh(

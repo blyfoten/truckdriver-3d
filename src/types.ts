@@ -1,5 +1,14 @@
 export type Gear = "D" | "R";
 export type CameraMode = "cab" | "bird";
+/** Player adjustment of the overhead camera, relative to the automatic framing. */
+export interface BirdView {
+  /** Orbit angle around the yard; 0 = dock side up. */
+  yaw: number;
+  /** Elevation above the horizon (radians). */
+  tilt: number;
+  /** Distance multiplier; 1 = automatic framing of rig and dock. */
+  zoom: number;
+}
 export type GamePhase = "menu" | "playing" | "complete" | "editor";
 
 export interface Vec2 {

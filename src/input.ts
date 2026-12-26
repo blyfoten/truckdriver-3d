@@ -92,8 +92,13 @@ export class Input {
   private touchReverse = false;
   private touchForward = false;
   private lookDrag = 0;
-  private dragging = false;
-  private lastX = 0;
+  /** Pointers held on the 3D view (not on the touch controls). */
+  private readonly viewPointers = new Map<number, { x: number; y: number }>();
+  private gesture = { dx: 0, dy: 0, zoom: 1, reset: false };
+  /** True on touch-first devices, where the on-screen controls are shown. */
+  readonly isTouch = window.matchMedia("(pointer: coarse)").matches;
+  /** True while Q/E or the right stick is held (as opposed to a pointer drag). */
+  lookHeld = false;
   cameraPressed = false;
   restartPressed = false;
   gearPressed = false;
@@ -102,13 +107,25 @@ export class Input {
   private steerWheelIndicator: HTMLElement | null = null;
   private driveIndicator: HTMLElement | null = null;
   private drivePadHeight = 160;
+  private steerPad: HTMLElement | null = null;
+  private drivePad: HTMLElement | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("keyup", this.onKeyUp);
+    // Keyup is never delivered after switching window, which left the throttle stuck.
+    window.addEventListener("blur", () => {
+      this.keys.clear();
+      this.viewPointers.clear();
+    });
     canvas.addEventListener("pointerdown", this.onPointerDown);
     window.addEventListener("pointermove", this.onPointerMove);
     window.addEventListener("pointerup", this.onPointerUp);
+    window.addEventListener("pointercancel", this.onPointerUp);
+    canvas.addEventListener("wheel", this.onWheel, { passive: false });
+    canvas.addEventListener("dblclick", () => {
+      this.gesture.reset = true;
+    });
   }
 
   bindTouch(root: HTMLElement): void {
@@ -117,6 +134,8 @@ export class Input {
     const steerPad = root.querySelector<HTMLElement>("[data-steer]");
     const drivePad = root.querySelector<HTMLElement>("[data-drive]");
 
+    this.steerPad = steerPad;
+    this.drivePad = drivePad;
     if (steerPad) {
       this.steerWheelIndicator = steerPad.querySelector(".wheel-indicator");
       this.bindSteerSwipe(steerPad);
@@ -142,7 +161,9 @@ export class Input {
     let throttle = up || down ? 1 : this.touchThrottle;
     let brake = 0;
     let handbrake = this.keys.has("Space");
-    let look = (lookRight ? 1 : 0) - (lookLeft ? 1 : 0) + this.lookDrag;
+    const lookKeys = (lookRight ? 1 : 0) - (lookLeft ? 1 : 0);
+    let look = lookKeys + this.lookDrag;
+    this.lookHeld = lookKeys !== 0;
     let cameraToggle = this.consume("cameraPressed");
     let restart = this.consume("restartPressed");
     let gearToggle = this.consume("gearPressed");
@@ -170,6 +191,7 @@ export class Input {
       // Right stick X → smooth analog cab look left/right
       const padLook = deadzoneAxis(pad.axes[2] ?? 0, 0.12);
       if (Math.abs(padLook) > Math.abs(look)) look = padLook;
+      if (padLook !== 0) this.lookHeld = true;
 
       // RT (button 7 / axis 5) and LT (button 6 / axis 4): dual-pedal drive
       const rt = readTrigger(pad, 7, 5);
@@ -236,22 +258,51 @@ export class Input {
     this.keys.delete(event.code);
   };
 
+  /** Camera gestures since the last call: drag in pixels, zoom as a distance factor. */
+  takeCameraGesture(): { dx: number; dy: number; zoom: number; reset: boolean } {
+    const gesture = this.gesture;
+    this.gesture = { dx: 0, dy: 0, zoom: 1, reset: false };
+    return gesture;
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
-    this.dragging = true;
-    this.lastX = event.clientX;
+    this.viewPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   };
 
   private onPointerMove = (event: PointerEvent): void => {
-    if (!this.dragging) return;
-    const dx = event.clientX - this.lastX;
-    this.lastX = event.clientX;
-    this.lookDrag = Math.max(-1, Math.min(1, this.lookDrag + dx * 0.01));
+    const point = this.viewPointers.get(event.pointerId);
+    if (!point) return;
+    const spread = this.pointerSpread();
+    const dx = event.clientX - point.x;
+    const dy = event.clientY - point.y;
+    point.x = event.clientX;
+    point.y = event.clientY;
+    if (this.viewPointers.size === 1) {
+      this.lookDrag = Math.max(-1, Math.min(1, this.lookDrag - dx * 0.01));
+      this.gesture.dx += dx;
+      this.gesture.dy += dy;
+    } else if (this.viewPointers.size === 2) {
+      const next = this.pointerSpread();
+      if (spread > 10 && next > 10) this.gesture.zoom *= spread / next;
+    }
   };
 
-  private onPointerUp = (): void => {
-    this.dragging = false;
+  private onPointerUp = (event: PointerEvent): void => {
+    this.viewPointers.delete(event.pointerId);
   };
+
+  private onWheel = (event: WheelEvent): void => {
+    event.preventDefault();
+    // Lines / pages (Firefox) to pixels; capped so one notch is a modest step on any mouse.
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : event.deltaMode === 2 ? 400 : 1);
+    this.gesture.zoom *= Math.exp(Math.max(-120, Math.min(120, pixels)) * 0.0012);
+  };
+
+  private pointerSpread(): number {
+    const [a, b] = [...this.viewPointers.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
 
   private bindSteerSwipe(el: HTMLElement): void {
     const pointers = new Map<number, { startX: number; currentX: number }>();
@@ -271,6 +322,7 @@ export class Input {
       event.preventDefault();
       el.setPointerCapture(event.pointerId);
       pointers.set(event.pointerId, { startX: event.clientX, currentX: event.clientX });
+      this.steerPad?.classList.add("active");
       updateSteer();
     });
 
@@ -286,6 +338,7 @@ export class Input {
       pointers.delete(event.pointerId);
       if (pointers.size === 0) {
         this.touchSteer = 0;
+        this.steerPad?.classList.remove("active");
         this.updateSteerVisual();
       } else {
         updateSteer();
@@ -336,6 +389,7 @@ export class Input {
         currentY: event.clientY,
         startX: event.clientX,
       });
+      this.drivePad?.classList.add("active");
       updateDrive();
     });
 
@@ -353,6 +407,7 @@ export class Input {
         this.touchForward = false;
         this.touchReverse = false;
         this.touchThrottle = 0;
+        this.drivePad?.classList.remove("active");
         this.updateDriveVisual(0);
       } else {
         updateDrive();
@@ -371,10 +426,8 @@ export class Input {
 
   private updateDriveVisual(normalized: number): void {
     if (!this.driveIndicator) return;
-    const centerY = this.drivePadHeight / 2 - 4;
-    const maxOffset = this.drivePadHeight / 2 - 20;
-    const offset = -normalized * maxOffset;
-    this.driveIndicator.style.top = `${centerY + offset}px`;
+    const maxOffset = this.drivePadHeight / 2 - 30;
+    this.driveIndicator.style.transform = `translate(-50%, calc(-50% + ${-normalized * maxOffset}px))`;
     this.driveIndicator.classList.toggle("forward", normalized > TOUCH_THROTTLE_DEADZONE);
     this.driveIndicator.classList.toggle("reverse", normalized < -TOUCH_THROTTLE_DEADZONE);
   }

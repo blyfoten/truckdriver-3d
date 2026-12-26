@@ -77,7 +77,7 @@ function idleInput(): DriveInput {
 console.log("=== Spawn clearance (all levels × default + max-length) ===");
 
 const spawnCases: Array<{ label: string; config: RigConfig }> = [
-  { label: "default-semi", config: defaultRigConfig() },
+  { label: "default", config: defaultRigConfig() },
   ...PRESETS.map((p) => ({
     label: `preset:${p.id}`,
     config: { ...p.config, tireTracks: true } as RigConfig,
@@ -136,7 +136,7 @@ assert(
 );
 
 // Semi fifth-wheel: force articulation past 90° up to the clamp.
-applyRigConfig(defaultRigConfig());
+applyRigConfig({ ...PRESETS.find((p) => p.id === "standard")!.config, tireTracks: true });
 {
   let rig = createRig(0, 0, 0, 0, "semitrailer");
   rig.gear = "R";
@@ -190,7 +190,7 @@ applyRigConfig({ ...PRESETS.find((p) => p.id === "dolly")!.config, tireTracks: t
 }
 
 // Direct clamp probe: set past limit and integrate one idle step.
-applyRigConfig(defaultRigConfig());
+applyRigConfig({ ...PRESETS.find((p) => p.id === "standard")!.config, tireTracks: true });
 {
   let rig = createRig(0, 0, 0, (130 * Math.PI) / 180, "semitrailer");
   rig = integrateRig(rig, idleInput(), 1 / 60);
@@ -220,7 +220,13 @@ applyRigConfig({ ...PRESETS.find((p) => p.id === "dolly")!.config, tireTracks: t
 }
 
 // Drawbar-style semi hitch uses 85° limit.
-applyRigConfig({ ...PRESETS.find((p) => p.id === "drawbar")!.config, tireTracks: true });
+applyRigConfig({
+  ...PRESETS.find((p) => p.id === "standard")!.config,
+  hitchFromRearAxle: 1.45,
+  trailerAxleLength: 4.6,
+  trailerRearOverhang: 1.3,
+  tireTracks: true,
+});
 {
   let rig = createRig(0, 0, 0, (100 * Math.PI) / 180, "semitrailer");
   rig = integrateRig(rig, idleInput(), 1 / 60);

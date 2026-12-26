@@ -16,7 +16,7 @@ export function evaluateDock(state: RigState, dock: DockDef): DockStatus {
   const ang = 1 - clamp(Math.abs(angle) / 0.45, 0, 1);
   const aligned = clamp(pos * 0.65 + ang * 0.35, 0, 1);
   const inside =
-    along > -0.15 &&
+    along > -0.75 &&
     along < 1.05 &&
     Math.abs(lateral) < dock.width * 0.28 &&
     Math.abs(angle) < 0.14;

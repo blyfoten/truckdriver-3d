@@ -185,7 +185,6 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
 
   if (input.gearToggle) {
     next.gear = next.gear === "D" ? "R" : "D";
-    next.speed *= 0.35;
   }
   if (input.wantReverse && next.gear !== "R") {
     next.gear = "R";
@@ -219,7 +218,10 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
     const shaped = Math.pow(clamp(input.throttle, 0, 1), 1.3);
     const targetSpeed = maxSpeed * (0.1 + 0.9 * shaped);
     const speedInGear = next.speed * driveSign;
-    if (speedInGear > targetSpeed + 0.12) {
+    if (speedInGear < -0.05) {
+      // Still rolling the other way: brake to a stop before pulling away in the new gear.
+      accel = driveSign * TRACTOR.brake * Math.max(0.35, shaped);
+    } else if (speedInGear > targetSpeed + 0.12) {
       accel = -driveSign * TRACTOR.drag * 0.85;
     } else {
       accel = driveSign * TRACTOR.accel * (0.2 + 0.8 * shaped);
@@ -230,8 +232,7 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
   }
 
   next.speed += accel * dt;
-  if (next.gear === "D") next.speed = clamp(next.speed, -0.4, maxSpeed);
-  else next.speed = clamp(next.speed, -maxSpeed, 0.4);
+  next.speed = clamp(next.speed, -TRACTOR.maxSpeedR, TRACTOR.maxSpeedD);
 
   if (input.handbrake && Math.abs(next.speed) < 0.35) next.speed = 0;
 
@@ -244,6 +245,20 @@ export function integrateRig(state: RigState, input: DriveInput, dt: number): Ri
       stepKinematics(next, h);
     }
   }
+  return next;
+}
+
+/** Roll the rig `metres` along its current steering angle (no engine model). Used by the level solver. */
+export function rollRig(state: RigState, metres: number): RigState {
+  const next: RigState = { ...state, speed: Math.sign(metres) };
+  const steps = Math.max(1, Math.ceil(Math.abs(metres) / 0.05));
+  const dt = Math.abs(metres) / steps;
+  for (let i = 0; i < steps; i++) {
+    next.speed = Math.sign(metres);
+    if (next.rigType === "dolly") stepDollyKinematics(next, dt);
+    else stepKinematics(next, dt);
+  }
+  next.speed = 0;
   return next;
 }
 

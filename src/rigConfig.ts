@@ -35,7 +35,7 @@ export const RIG_LIMITS = {
 export const PRESETS: RigPreset[] = [
   {
     id: "standard",
-    name: "Standard semitrailer",
+    name: "Semitrailer",
     blurb: "Vändskiva strax framför bakaxeln och långt släp.",
     config: {
       rigType: "semitrailer",
@@ -50,60 +50,32 @@ export const PRESETS: RigPreset[] = [
     },
   },
   {
-    id: "city",
-    name: "Kort stadsbil",
-    blurb: "Kort axelavstånd, kort släp och stor styrvinkel.",
-    config: {
-      rigType: "semitrailer",
-      wheelbase: 3.2,
-      hitchFromRearAxle: -0.25,
-      trailerAxleLength: 5.4,
-      trailerRearOverhang: 1.6,
-      maxSteerDeg: 48,
-      drawbarLength: 2.5,
-      dollyTrailerLength: 7.0,
-      dollyTrailerOverhang: 2.0,
-    },
-  },
-  {
-    id: "drawbar",
-    name: "Dragstångssläp med överhäng",
-    blurb: "Kopplingen sitter bakom bakaxeln och slår ut i kurvan.",
-    config: {
-      rigType: "semitrailer",
-      wheelbase: 4.2,
-      hitchFromRearAxle: 1.45,
-      trailerAxleLength: 4.6,
-      trailerRearOverhang: 1.3,
-      maxSteerDeg: 42,
-      drawbarLength: 2.5,
-      dollyTrailerLength: 7.0,
-      dollyTrailerOverhang: 2.0,
-    },
-  },
-  {
     id: "dolly",
-    name: "Lastbil + släp med dolly",
+    name: "Lastbil med släp",
     blurb: "Längre skåpbil med dragstång till dolly och släp. Som TrailerKing.",
     config: {
       rigType: "dolly",
       // Rigid Swedish distribution truck: longer wheelbase + rear hitch overhang for skåp.
-      wheelbase: 5.2,
-      hitchFromRearAxle: 1.85,
+      wheelbase: 4.95,
+      hitchFromRearAxle: 1.65,
       trailerAxleLength: 8.0,
       trailerRearOverhang: 2.5,
-      maxSteerDeg: 42,
-      drawbarLength: 2.8,
-      dollyTrailerLength: 7.5,
-      dollyTrailerOverhang: 2.2,
+      maxSteerDeg: 49,
+      drawbarLength: 3.35,
+      dollyTrailerLength: 6.9,
+      dollyTrailerOverhang: 1.2,
     },
   },
 ];
 
+/** Rig used until the player has picked one. */
+const DEFAULT_PRESET_ID = "dolly";
+
 const STORAGE_KEY = "backa-lastbil-3d:rig";
 
 export function defaultRigConfig(): RigConfig {
-  return { ...PRESETS[0].config, tireTracks: true };
+  const preset = PRESETS.find((item) => item.id === DEFAULT_PRESET_ID) ?? PRESETS[0];
+  return { ...preset.config, tireTracks: true };
 }
 
 export function clampRigConfig(config: RigConfig): RigConfig {
