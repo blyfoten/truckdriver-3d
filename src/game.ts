@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { GameAudio } from "./audio";
+import { CabFlight, type FlightRoute } from "./cabFlight";
+import { applyCabReflections, cabReflections } from "./cabCockpit";
 import { rigCollides } from "./collision";
 import { evaluateDock, scoreStars } from "./docking";
 import { Drivetrain } from "./drivetrain";
@@ -45,12 +47,9 @@ import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVis
 import type { BirdView, CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
 import { buildYard, disposeYard, updateDockZone, type YardBuild } from "./yard";
 
-/** Level intro: hold over the dock, pan to the truck, then (cab view only) fly into the cab. Seconds. */
+/** Level intro: hold over the dock, pan to the truck; in cab view a CabFlight follows. Seconds. */
 const INTRO_HOLD = 1.6;
 const INTRO_PAN = 1.5;
-const INTRO_FLY = 1.5;
-/** Fraction of the fly-in after which the cab interior replaces the exterior shell. */
-const INTRO_INSIDE = 0.8;
 /** Distance (m) the rig must leave a collision point before a new hit is penalised. */
 const COLLISION_RELEASE = 0.4;
 
@@ -98,7 +97,9 @@ export class Game {
   private cameraMode: CameraMode = loadCameraMode();
   /** Seconds into the level intro, or null when it is not running. */
   private introTime: number | null = null;
-  /** Free camera for the level intro and the finish shot. */
+  /** Running flight between the cab and the overhead camera. */
+  private flight: CabFlight | null = null;
+  /** Free camera for the level intro, cab flights and the finish shot. */
   private readonly cineCam = new THREE.PerspectiveCamera(50, 1, 0.06, 380);
   private readonly birdFocus = new THREE.Vector3();
   private birdDistance = 0;
@@ -123,6 +124,9 @@ export class Game {
   private mirrorFrameL: THREE.Mesh;
   private mirrorFrameR: THREE.Mesh;
   private skyDome: THREE.Mesh | null = null;
+  private readonly cabEnv: THREE.Texture;
+  /** Turns the cab reflections with the truck; shared by all cab materials. */
+  private readonly cabEnvTurn = new THREE.Euler();
   private lastGamepadConnected = false;
 
   private readonly root: HTMLElement;
@@ -138,9 +142,12 @@ export class Game {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // Drawn once per frame in render(), not again for each mirror.
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
+    this.cabEnv = cabReflections(this.renderer);
 
     this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 360);
     this.birdCam = new THREE.PerspectiveCamera(50, 1, 0.2, 380);
@@ -167,6 +174,7 @@ export class Game {
     this.input = new Input(canvas);
     this.input.bindTouch(this.root);
     this.truck = createTruckVisual();
+    applyCabReflections(this.truck.cabInterior, this.cabEnv, this.cabEnvTurn);
     this.scene.add(this.truck.root);
     this.scene.add(this.tracks.group);
     this.scene.add(this.marks.group);
@@ -421,6 +429,7 @@ export class Game {
   private showMenu(): void {
     this.phase = "menu";
     this.introTime = null;
+    this.flight = null;
     this.marks.group.visible = false;
     this.editorGround.visible = false;
     this.tracks.group.visible = true;
@@ -473,6 +482,7 @@ export class Game {
     this.drivetrain.reset();
     this.birdDistance = 0;
     this.introTime = intro ? 0 : null;
+    this.flight = null;
     this.phase = "playing";
     this.tracks.reset();
     this.tracks.group.visible = true;
@@ -490,6 +500,7 @@ export class Game {
     this.editorReturn = this.phase === "playing" || this.phase === "complete" ? "playing" : "menu";
     this.phase = "editor";
     this.introTime = null;
+    this.flight = null;
     this.root.classList.remove("menu", "playing", "complete");
     this.root.classList.add("editor");
     if (this.yard) this.yard.group.visible = false;
@@ -524,6 +535,7 @@ export class Game {
     this.scene.remove(this.truck.root);
     disposeTruckVisual(this.truck);
     this.truck = createTruckVisual();
+    applyCabReflections(this.truck.cabInterior, this.cabEnv, this.cabEnvTurn);
     this.scene.add(this.truck.root);
   }
 
@@ -597,9 +609,11 @@ export class Game {
       if (input.cameraToggle) {
         this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
         saveCameraMode(this.cameraMode);
+        this.flyCamera();
         this.introTime = null;
       }
       if (input.restart) void this.startLevel(this.level.id, false);
+      if (this.flight?.advance(Math.min(0.1, elapsed))) this.flight = null;
       this.updateIntro(elapsed, input);
       this.updateBirdView(dt, input.look);
       this.updatePlay(dt, input);
@@ -647,9 +661,30 @@ export class Game {
     if (this.introTime === null) return;
     // Clamp long hitches (level build, background tab) so the dock shot is never skipped.
     this.introTime += Math.min(0.25, elapsed);
-    const total = INTRO_HOLD + INTRO_PAN + (this.cameraMode === "cab" ? INTRO_FLY : 0);
     const driving = input.throttle > 0.05 || input.brake > 0.05 || Math.abs(input.steer) > 0.05 || input.handbrake;
-    if (driving || this.introTime >= total) this.introTime = null;
+    if (driving) {
+      this.introTime = null;
+    } else if (this.introTime >= INTRO_HOLD + INTRO_PAN) {
+      this.introTime = null;
+      if (this.cameraMode === "cab") this.startFlight("window");
+    }
+  }
+
+  /** Fly to the view that cameraMode was just switched to. */
+  private flyCamera(): void {
+    const toCab = this.cameraMode === "cab";
+    if (this.flight) this.flight.reverse(toCab);
+    else if (toCab) this.startFlight("window");
+    // During the level intro the camera is still outside, so there is no cab to leave.
+    else if (this.introTime === null) this.startFlight("windshield");
+  }
+
+  private startFlight(route: FlightRoute): void {
+    // Use the window facing the overhead camera, or the driver's when it is straight behind.
+    const left = headingRight(this.rig.heading);
+    const lateral =
+      (this.birdCam.position.x - this.rig.x) * left.x + (this.birdCam.position.z - this.rig.z) * left.z;
+    this.flight = new CabFlight(route, route === "window", lateral < -2 ? -1 : 1);
   }
 
   private updatePlay(dt: number, input: ReturnType<Input["sample"]>): void {
@@ -721,6 +756,7 @@ export class Game {
 
   private completeLevel(): void {
     this.phase = "complete";
+    this.flight = null;
     this.root.classList.remove("playing");
     this.root.classList.add("complete");
     const stars = scoreStars(this.score.omtag, this.score.collisions, this.score.time, this.level.parTime);
@@ -785,6 +821,7 @@ export class Game {
       this.skyDome.position.set(this.rig.x, 0, this.rig.z);
     }
 
+    this.cabEnvTurn.y = this.rig.heading;
     this.fitBirdCam(dt);
     this.updateCineCam();
 
@@ -794,7 +831,9 @@ export class Game {
     this.placeMirrorCam(this.rightMirrorCam, this.truck.rightMirrorAnchor, 1);
     this.publishMirrorProbe();
 
-    this.truck.cabInterior.visible = this.insideCab();
+    const flying = this.phase === "playing" && this.flight !== null;
+    this.truck.cabInterior.visible = flying || this.insideCab();
+    for (const blind of this.truck.windowBlinds) blind.visible = !flying;
 
     if (this.phase === "editor") {
       const w = this.root.clientWidth || 1;
@@ -833,14 +872,9 @@ export class Game {
     }
   }
 
-  /** Progress 0..1 of the final fly-in to the cab. */
-  private flyProgress(): number {
-    if (this.introTime === null) return 1;
-    return clamp((this.introTime - INTRO_HOLD - INTRO_PAN) / INTRO_FLY, 0, 1);
-  }
-
   private insideCab(): boolean {
-    return this.phase === "playing" && this.cameraMode === "cab" && smooth(this.flyProgress()) >= INTRO_INSIDE;
+    if (this.phase !== "playing" || this.introTime !== null) return false;
+    return this.flight ? this.flight.inside : this.cameraMode === "cab";
   }
 
   private updateBirdView(dt: number, look: number): void {
@@ -945,6 +979,11 @@ export class Game {
       this.setCineFov(50);
       return;
     }
+    if (this.flight) {
+      const zoom = this.flight.apply(cam, this.truck.tractor, this.birdCam, this.cabCam);
+      this.setCineFov(this.birdCam.fov + (this.cabCam.fov - this.birdCam.fov) * zoom);
+      return;
+    }
     if (this.introTime === null) return;
 
     const target = new THREE.Vector3(dock.x + out.x * 5, 1, dock.z + out.z * 5);
@@ -953,10 +992,7 @@ export class Game {
     const pan = smooth((this.introTime - INTRO_HOLD) / INTRO_PAN);
     cam.position.lerp(this.birdCam.position, pan);
     cam.quaternion.slerp(this.birdCam.quaternion, pan);
-    const fly = this.cameraMode === "cab" ? smooth(this.flyProgress()) : 0;
-    cam.position.lerp(this.cabCam.position, fly);
-    cam.quaternion.slerp(this.cabCam.quaternion, fly);
-    this.setCineFov(this.birdCam.fov + (this.cabCam.fov - this.birdCam.fov) * fly);
+    this.setCineFov(this.birdCam.fov);
   }
 
   private setCineFov(fov: number): void {
@@ -1033,7 +1069,9 @@ export class Game {
   private render(): void {
     const w = this.root.clientWidth;
     const h = this.root.clientHeight;
-    const showMirrors = this.phase === "playing" && this.cameraMode === "cab" && this.introTime === null;
+    this.renderer.shadowMap.needsUpdate = true;
+    const showMirrors =
+      this.phase === "playing" && this.cameraMode === "cab" && this.introTime === null && !this.flight;
 
     if (showMirrors) {
       this.truck.cabInterior.visible = false;
@@ -1048,7 +1086,7 @@ export class Game {
     const cam =
       this.phase === "editor"
         ? this.sideCam
-        : this.phase === "complete" || (this.phase === "playing" && this.introTime !== null)
+        : this.phase === "complete" || (this.phase === "playing" && (this.introTime !== null || this.flight !== null))
           ? this.cineCam
           : this.cameraMode === "bird" || this.phase === "menu"
             ? this.birdCam
@@ -1181,7 +1219,7 @@ export class Game {
     this.hud.classList.toggle("hidden", this.phase !== "playing");
     const intro = this.phase === "playing" && this.introTime !== null;
     this.root.classList.toggle("intro", intro);
-    this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing" && !intro);
+    this.root.classList.toggle("cab", this.cameraMode === "cab" && this.phase === "playing" && !intro && !this.flight);
     this.root.classList.toggle("bird", this.cameraMode === "bird" || this.phase === "menu");
     this.root.classList.toggle("hit", this.collisionFlash > 0);
     this.root.classList.toggle("jack", jack);

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { buildInstrumentCluster, buildSteeringWheel, leatherNormalMap } from "./cabCockpit";
 import {
   createBlueGlowDecalTexture,
   createCenterSwitchesTexture,
@@ -8,8 +9,6 @@ import {
   createLiveCabDisplays,
   createPhoneScreenTexture,
   createSpeakerGrilleTexture,
-  createSteeringEmblemTexture,
-  createThumbPodTexture,
   type LiveCabDisplays,
 } from "./cabTextures";
 
@@ -146,7 +145,6 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
 
   // --- LUXURY TWO-TONE MATERIALS ---
   const leatherStitched = createLeatherTextures("#5b3f35", true, 3, 1);
-  const leatherPlain = createLeatherTextures("#563b32", false, 2, 2);
   const leatherDark = createLeatherTextures("#3f2a23", false, 2, 2);
   const creamTex = createCreamTrimTextures();
   const speakerTex = createSpeakerGrilleTexture();
@@ -161,12 +159,25 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     metalness: 0.05,
   });
 
+  // Dash tops: extruded shapes have UVs in metres, so the grain keeps its real size.
+  const dashGrain = leatherNormalMap(22, 1.4);
+  dashGrain.repeat.set(24, 24);
+  const dashLeather = new THREE.MeshStandardMaterial({
+    color: 0x4a2f24,
+    normalMap: dashGrain,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    roughness: 0.6,
+    metalness: 0,
+  });
+
+  const trimGrain = dashGrain.clone();
+  trimGrain.repeat.set(10, 10);
   const brownLeather = new THREE.MeshStandardMaterial({
-    map: leatherPlain.map,
-    bumpMap: leatherPlain.bumpMap,
-    bumpScale: 0.0038,
-    roughness: 0.64,
-    metalness: 0.05,
+    color: 0x43291f,
+    normalMap: trimGrain,
+    normalScale: new THREE.Vector2(0.4, 0.4),
+    roughness: 0.62,
+    metalness: 0,
   });
 
   const darkLeather = new THREE.MeshStandardMaterial({
@@ -179,6 +190,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
 
   const creamTrim = new THREE.MeshStandardMaterial({
     map: creamTex.map,
+    color: 0xc2bcb3,
     bumpMap: creamTex.bumpMap,
     bumpScale: 0.002,
     roughness: 0.56,
@@ -186,7 +198,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   });
 
   const creamWarm = new THREE.MeshStandardMaterial({
-    color: 0xd4c4aa,
+    color: 0xa89d8b,
     bumpMap: creamTex.bumpMap,
     bumpScale: 0.0018,
     roughness: 0.6,
@@ -255,7 +267,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   group.add(headliner);
 
   // Sculpted chocolate-brown leather overhead header console across top of windshield
-  const headerBeam = beveledSlab(2.34, 0.30, 0.24, 0.02, 0.012, brownLeatherStitched);
+  const headerBeam = beveledSlab(2.34, 0.30, 0.24, 0.02, 0.012, dashLeather);
   headerBeam.position.set(0, 2.81, cabZ + 0.58);
   group.add(headerBeam);
 
@@ -495,12 +507,12 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     bevelSize: 0.008,
     bevelSegments: 3,
   });
-  const hoodMesh = new THREE.Mesh(hoodGeo, brownLeatherStitched);
+  const hoodMesh = new THREE.Mesh(hoodGeo, dashLeather);
   hoodMesh.position.set(0, 0.022, -0.02);
   binnacleGroup.add(hoodMesh);
 
   // Deep leather dashboard deck behind hood toward windshield
-  const driverDeck = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.045, 0.34), brownLeatherStitched);
+  const driverDeck = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.045, 0.34), dashLeather);
   driverDeck.position.set(0.08, 0.105, 0.19);
   driverDeck.rotation.x = 0.06;
   binnacleGroup.add(driverDeck);
@@ -510,37 +522,12 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   clusterSurround.position.set(0.06, -0.01, 0.014);
   binnacleGroup.add(clusterSurround);
 
-  // Recessed dark binnacle cavity
-  const clusterCavity = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.196, 0.02), pianoBlack);
-  clusterCavity.position.set(-0.02, -0.014, 0.008);
-  binnacleGroup.add(clusterCavity);
-
-  // Satin-chrome sculpted trim frame around the instrument cluster opening
-  const clusterTrimTop = new THREE.Mesh(new THREE.BoxGeometry(0.465, 0.008, 0.012), satinChrome);
-  clusterTrimTop.position.set(-0.02, 0.084, -0.002);
-  const clusterTrimBot = new THREE.Mesh(new THREE.BoxGeometry(0.465, 0.008, 0.012), satinChrome);
-  clusterTrimBot.position.set(-0.02, -0.112, -0.002);
-  binnacleGroup.add(clusterTrimTop, clusterTrimBot);
-
-  // LIVE Instrument Cluster Display Plane (proud of surround front face at z=-0.005 so zero clipping!)
-  const clusterMat = new THREE.MeshStandardMaterial({
-    map: displays.clusterTexture,
-    emissive: 0xffffff,
-    emissiveMap: displays.clusterTexture,
-    emissiveIntensity: 0.94,
-    roughness: 0.16,
-    metalness: 0.08,
-  });
-  const clusterScreen = driverPlane(0.44, 0.188, clusterMat);
-  clusterScreen.position.set(-0.02, -0.014, -0.005);
-  binnacleGroup.add(clusterScreen);
-
-  // 3D satin-chrome gauge bezel rings aligned exactly with canvas dial centers (206/1024 and 818/1024)
-  for (const dx of [-0.02 + 0.1315, -0.02 - 0.1315]) {
-    const dialBezel = new THREE.Mesh(new THREE.TorusGeometry(0.0725, 0.0038, 10, 32), satinChrome);
-    dialBezel.position.set(dx, -0.017, -0.008);
-    binnacleGroup.add(dialBezel);
-  }
+  // Recessed analogue dials and driver display, proud of the fascia so nothing is coplanar
+  const cluster = buildInstrumentCluster(displays.clusterTexture);
+  cluster.group.position.set(-0.02, -0.014, 0.003);
+  binnacleGroup.add(cluster.group);
+  displays.speedNeedle = cluster.speedNeedle;
+  displays.rpmNeedle = cluster.rpmNeedle;
 
   // Left vertical louvered air vent (to the driver's left of the cluster, +X!)
   const leftVent = buildAirVent(0.095, 0.145, 6, true, satinChrome, darkCharcoal, creamTrim);
@@ -587,14 +574,15 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   centerStack.add(stackBody);
 
   // Stitched chocolate-brown leather cap sweeping cleanly over top of the center stack
-  const stackCap = beveledSlab(0.48, 0.046, 0.24, 0.018, 0.008, brownLeatherStitched);
+  const stackCap = beveledSlab(0.48, 0.046, 0.24, 0.018, 0.008, dashLeather);
   stackCap.position.set(0.005, 0.182, -0.012);
   stackCap.rotation.z = 0.085; // slopes gently downward toward passenger side (-X), exact Scania profile!
   centerStack.add(stackCap);
 
   // Parking Brake Lever & upper-left mini switch cluster (left side of center stack: +X!)
   const brakeRecess = beveledSlab(0.072, 0.135, 0.016, 0.008, 0.002, darkCharcoal);
-  brakeRecess.position.set(0.168, 0.068, -0.008);
+  // In front of the fascia: level with it, the two surfaces flicker.
+  brakeRecess.position.set(0.168, 0.068, -0.0095);
   centerStack.add(brakeRecess);
 
   // Chunky ergonomic Scania parking brake handle sticking out cleanly toward driver
@@ -602,14 +590,14 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   brakeStem.position.set(0.158, 0.062, -0.028);
   brakeStem.rotation.x = 0.25;
   centerStack.add(brakeStem);
-  const brakeGrip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.026, 0.028), brownLeather);
-  brakeGrip.position.set(0.158, 0.042, -0.045);
+  const brakeGrip = beveledSlab(0.032, 0.024, 0.026, 0.008, 0.004, darkCharcoal);
+  brakeGrip.position.set(0.158, 0.042, -0.056);
   centerStack.add(brakeGrip);
   const brakeStripe = new THREE.Mesh(
     new THREE.BoxGeometry(0.022, 0.005, 0.004),
     new THREE.MeshBasicMaterial({ color: 0xe84838 }),
   );
-  brakeStripe.position.set(0.158, 0.042, -0.06);
+  brakeStripe.position.set(0.158, 0.042, -0.0605);
   centerStack.add(brakeStripe);
 
   // LIVE Infotainment / Navigation & Dock-Assist Touchscreen (center-upper)
@@ -730,7 +718,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     bevelSize: 0.004,
     bevelSegments: 2,
   });
-  const leatherTop = new THREE.Mesh(leatherTopGeo, brownLeatherStitched);
+  const leatherTop = new THREE.Mesh(leatherTopGeo, dashLeather);
   leatherTop.rotation.x = Math.PI / 2;
   leatherTop.position.set(-0.11, 0.044, -0.01);
   tunnelGroup.add(leatherTop);
@@ -807,7 +795,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   passGroup.position.set(-0.62, 1.82, cabZ + 0.56);
 
   // Upper stitched chocolate-brown leather deck (drops cleanly below center stack!)
-  const passUpperDeck = beveledSlab(1.04, 0.072, 0.30, 0.018, 0.008, brownLeatherStitched);
+  const passUpperDeck = beveledSlab(1.04, 0.072, 0.30, 0.018, 0.008, dashLeather);
   passUpperDeck.position.set(0, 0.105, 0.01);
   passGroup.add(passUpperDeck);
 
@@ -863,8 +851,9 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     door.position.set(side * 1.12, 1.66, cabZ + 0.24);
 
     // Upper chocolate-brown stitched leather door window sill
-    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 0.96), brownLeatherStitched);
-    sill.position.set(0, 0.16, 0);
+    const sill = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.10, 1.76), brownLeatherStitched);
+    // Runs back past the seats, so the door does not end in view when looking sideways.
+    sill.position.set(0, 0.16, -0.4);
     door.add(sill);
 
     // Window & mirror electric switch cluster inset on top of door sill
@@ -878,8 +867,8 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     }
 
     // Cream sculpted middle & lower door panel
-    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 0.96), creamTrim);
-    doorPanel.position.set(side * 0.02, -0.08, 0);
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.42, 1.76), creamTrim);
+    doorPanel.position.set(side * 0.02, -0.08, -0.4);
     door.add(doorPanel);
 
     // Sculpted diagonal chocolate-brown leather door armrest / pull handle
@@ -893,6 +882,11 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
       brownLeather,
     );
     door.add(armrest);
+    for (const end of [0, 1]) {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 12), brownLeather);
+      cap.position.copy(armCurve.getPoint(end));
+      door.add(cap);
+    }
 
     // Satin-chrome interior door release handle
     const releaseHandle = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.026, 0.095), satinChrome);
@@ -908,7 +902,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     const spkBezel = beveledSlab(0.185, 0.145, 0.016, 0.018, 0.004, creamWarm);
     speakerHolder.add(spkBezel);
     const spkGrille = driverPlane(0.165, 0.125, speakerMat);
-    spkGrille.position.z = -0.004;
+    spkGrille.position.z = -0.0055;
     speakerHolder.add(spkGrille);
     door.add(speakerHolder);
 
@@ -953,139 +947,9 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     steerColumnGroup.add(tipRing);
   }
 
-  // Rotating Steering Wheel Group (spins cleanly around local Z!)
-  const steerWheel = new THREE.Group();
+  // Rotating steering wheel (spins cleanly around local Z!)
+  const steerWheel = buildSteeringWheel();
   steerColumnGroup.add(steerWheel);
-
-  const wheelRadius = 0.175;
-  // Thick luxury chocolate-brown leather outer rim
-  const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(wheelRadius, 0.0195, 16, 48),
-    brownLeather,
-  );
-  steerWheel.add(rim);
-
-  // Subtle ergonomic 10-and-2 thumb bolsters along upper-left & upper-right rim
-  for (const angle of [Math.PI * 0.22, Math.PI * 0.78]) {
-    const bolster = new THREE.Mesh(
-      new THREE.TorusGeometry(wheelRadius, 0.0225, 12, 16, Math.PI * 0.16),
-      darkLeather,
-    );
-    bolster.rotation.z = angle - Math.PI * 0.08;
-    steerWheel.add(bolster);
-  }
-
-  // Inner satin-chrome accent ring along bottom arc of the rim
-  const lowerRimTrim = new THREE.Mesh(
-    new THREE.TorusGeometry(wheelRadius - 0.017, 0.0035, 8, 24, Math.PI * 0.44),
-    satinChrome,
-  );
-  lowerRimTrim.rotation.z = Math.PI * 1.28;
-  steerWheel.add(lowerRimTrim);
-
-  // Sculpted cream trapezoidal airbag center hub (exact Scania Next Gen shape!)
-  const hubShape = new THREE.Shape();
-  hubShape.moveTo(-0.072, 0.048);
-  hubShape.quadraticCurveTo(0, 0.068, 0.072, 0.048);
-  hubShape.quadraticCurveTo(0.088, 0.036, 0.080, -0.018);
-  hubShape.quadraticCurveTo(0.066, -0.074, 0.038, -0.086);
-  hubShape.quadraticCurveTo(0, -0.094, -0.038, -0.086);
-  hubShape.quadraticCurveTo(-0.066, -0.074, -0.080, -0.018);
-  hubShape.quadraticCurveTo(-0.088, 0.036, -0.072, 0.048);
-
-  const hubGeo = new THREE.ExtrudeGeometry(hubShape, {
-    depth: 0.038,
-    bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.01,
-    bevelSegments: 4,
-    curveSegments: 12,
-  });
-  const hubPad = new THREE.Mesh(hubGeo, creamTrim);
-  hubPad.position.set(0, -0.006, -0.024);
-  steerWheel.add(hubPad);
-
-  // Rear dark hub backing connecting wheel to steering shaft
-  const hubBack = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.054, 0.042, 20), darkCharcoal);
-  hubBack.rotation.x = Math.PI / 2;
-  hubBack.position.set(0, -0.005, 0.022);
-  steerWheel.add(hubBack);
-
-  // Scania-style Griffin/Crown Shield Emblem right in the center of the airbag pad!
-  const emblemTex = createSteeringEmblemTexture();
-  const emblemMat = new THREE.MeshStandardMaterial({
-    map: emblemTex,
-    transparent: true,
-    roughness: 0.25,
-    metalness: 0.55,
-  });
-  const emblem = driverPlane(0.056, 0.062, emblemMat);
-  emblem.position.set(0, 0.006, -0.037);
-  steerWheel.add(emblem);
-
-  // Left & Right sculpted cream horizontal spokes + backlit dark thumb-button pods!
-  const leftPodTex = createThumbPodTexture("left");
-  const rightPodTex = createThumbPodTexture("right");
-  const botPodTex = createThumbPodTexture("bottom");
-
-  for (const sSide of [-1, 1]) {
-    // Cream outer spoke bridge from hub to rim
-    const spoke = beveledSlab(0.115, 0.056, 0.022, 0.012, 0.005, creamTrim);
-    spoke.position.set(sSide * 0.118, 0.006, -0.006);
-    spoke.rotation.z = -sSide * 0.06;
-    steerWheel.add(spoke);
-
-    // Satin-chrome upper & lower spoke accent trim strips
-    const sChromeTop = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.006, 0.006), satinChrome);
-    sChromeTop.position.set(sSide * 0.115, 0.036, -0.012);
-    sChromeTop.rotation.z = -sSide * 0.06;
-    steerWheel.add(sChromeTop);
-
-    // Backlit multi-function thumb switch pod (left=+X -> leftPodTex, right=-X -> rightPodTex)
-    const podTex = sSide > 0 ? leftPodTex : rightPodTex;
-    const podMat = new THREE.MeshStandardMaterial({
-      map: podTex,
-      emissive: 0xffffff,
-      emissiveMap: podTex,
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
-    });
-    const podBody = beveledSlab(0.068, 0.044, 0.012, 0.008, 0.002, darkCharcoal);
-    podBody.position.set(sSide * 0.118, 0.008, -0.016);
-    podBody.rotation.z = -sSide * 0.06;
-    steerWheel.add(podBody);
-
-    const podFace = driverPlane(0.064, 0.040, podMat);
-    podFace.position.set(sSide * 0.118, 0.008, -0.019);
-    podFace.rotation.z = -sSide * 0.06;
-    steerWheel.add(podFace);
-
-    // Twin angled lower spokes with glossy walnut wood + satin-chrome accents (signature luxury detail!)
-    const lowerSpoke = beveledSlab(0.034, 0.105, 0.018, 0.008, 0.004, woodTrim);
-    lowerSpoke.position.set(sSide * 0.064, -0.112, -0.004);
-    lowerSpoke.rotation.z = sSide * 0.36;
-    steerWheel.add(lowerSpoke);
-
-    const lowerChrome = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.096, 0.006), satinChrome);
-    lowerChrome.position.set(sSide * 0.052, -0.110, -0.011);
-    lowerChrome.rotation.z = sSide * 0.36;
-    steerWheel.add(lowerChrome);
-  }
-
-  // Bottom cruise-control thumb button pod centered at 6 o'clock of hub (proud of airbag bezel!)
-  const botPodMat = new THREE.MeshStandardMaterial({
-    map: botPodTex,
-    emissive: 0xffffff,
-    emissiveMap: botPodTex,
-    emissiveIntensity: 0.42,
-    roughness: 0.35,
-  });
-  const botPodBody = beveledSlab(0.072, 0.032, 0.014, 0.008, 0.002, darkCharcoal);
-  botPodBody.position.set(0, -0.078, -0.034);
-  steerWheel.add(botPodBody);
-  const botPodFace = driverPlane(0.068, 0.028, botPodMat);
-  botPodFace.position.set(0, -0.078, -0.037);
-  steerWheel.add(botPodFace);
 
   // =========================================================================
   // 9. TWIN LUXURY SEATS (Behind camera, visible if looking far left/right)
@@ -1104,12 +968,12 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   // 10. BALANCED CAB INTERIOR LIGHTING (Warm Daylight + Cool Blue Ambient)
   // =========================================================================
   // Soft warm daylight entering from upper windshield illuminating the brown leather & cream trim
-  const windshieldFill = new THREE.PointLight(0xfff5e8, 2.2, 4.6, 1.4);
+  const windshieldFill = new THREE.PointLight(0xfff5e8, 1.1, 4.6, 1.4);
   windshieldFill.position.set(0.05, 2.38, cabZ + 0.12);
   group.add(windshieldFill);
 
   // Soft overhead dome bounce so the steering wheel hub & center stack read crisply
-  const domeFill = new THREE.PointLight(0xf6efe6, 1.25, 3.6, 1.5);
+  const domeFill = new THREE.PointLight(0xf6efe6, 0.6, 3.6, 1.5);
   domeFill.position.set(0.18, 2.52, cabZ - 0.18);
   group.add(domeFill);
 

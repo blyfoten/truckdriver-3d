@@ -233,7 +233,8 @@ export class Input {
     this.state.muteToggle = muteToggle;
     this.state.gamepadConnected = connected;
 
-    this.lookDrag *= 0.86;
+    // Stay where the drag left the view; swing back only once the pointer is released.
+    if (this.viewPointers.size === 0) this.lookDrag *= 0.86;
     return this.state;
   }
 
@@ -279,7 +280,7 @@ export class Input {
     point.x = event.clientX;
     point.y = event.clientY;
     if (this.viewPointers.size === 1) {
-      this.lookDrag = Math.max(-1, Math.min(1, this.lookDrag - dx * 0.01));
+      this.lookDrag = Math.max(-1, Math.min(1, this.lookDrag - dx * 0.005));
       this.gesture.dx += dx;
       this.gesture.dy += dy;
     } else if (this.viewPointers.size === 2) {

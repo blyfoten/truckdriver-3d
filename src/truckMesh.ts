@@ -29,6 +29,8 @@ export interface TruckVisual {
   cabDisplays: LiveCabDisplays;
   /** Exterior cab panels that occlude the interior; hide while rendering cab camera. */
   cabShell: THREE.Group;
+  /** Opaque panels behind the side windows; hide them when the interior is shown from outside. */
+  windowBlinds: THREE.Object3D[];
   reverseLights: THREE.Mesh[];
   brakeLights: THREE.Mesh[];
   rigType: RigType;
@@ -358,6 +360,7 @@ function buildExteriorScaniaCab(
   dark: THREE.Material,
   chrome: THREE.Material,
   glass: THREE.Material,
+  windowBlinds: THREE.Object3D[],
 ): void {
   const frontZ = cabZ + 1.16;
   const rearZ = cabZ - 1.06;
@@ -430,8 +433,14 @@ function buildExteriorScaniaCab(
     pillar.rotation.x = -0.18;
     cabShell.add(pillar);
 
-    // Side window dark tinted glass + dark rubber frame
-    cabShell.add(box(0.06, 0.86, 1.24, dark, side * 1.21, 2.44, cabZ + 0.28, false));
+    // Side window tinted glass + dark rubber frame. The blind hides the empty cab behind the glass.
+    for (const edge of [-1, 1]) {
+      cabShell.add(box(0.06, 0.07, 1.24, dark, side * 1.21, 2.445 + edge * 0.395, cabZ + 0.28, false));
+      cabShell.add(box(0.06, 0.86, 0.06, dark, side * 1.21, 2.44, cabZ + 0.28 + edge * 0.59, false));
+    }
+    const blind = box(0.04, 0.8, 1.2, dark, side * 1.21, 2.44, cabZ + 0.28, false);
+    windowBlinds.push(blind);
+    cabShell.add(blind);
     cabShell.add(box(0.07, 0.74, 1.14, glass, side * 1.22, 2.46, cabZ + 0.28, false));
   }
 
@@ -562,7 +571,8 @@ export function createTruckVisual(): TruckVisual {
 
   // --- EXTERIOR SCANIA CAB SHELL ---
   const cabShell = new THREE.Group();
-  buildExteriorScaniaCab(cabShell, cabZ, cabPaint, dark, chrome, glass);
+  const windowBlinds: THREE.Object3D[] = [];
+  buildExteriorScaniaCab(cabShell, cabZ, cabPaint, dark, chrome, glass, windowBlinds);
   tractor.add(cabShell);
 
   // --- AERODYNAMIC EXTERIOR SIDE MIRRORS (visible in both exterior & side views!) ---
@@ -886,6 +896,7 @@ export function createTruckVisual(): TruckVisual {
     cabInterior,
     cabDisplays,
     cabShell,
+    windowBlinds,
     reverseLights,
     brakeLights,
     rigType,
@@ -953,8 +964,9 @@ export function updateTruckVisual(
 /** Dispose materials together with the textures they own. */
 export function disposeMaterial(material: THREE.Material | THREE.Material[]): void {
   for (const item of Array.isArray(material) ? material : [material]) {
-    for (const value of Object.values(item)) {
-      if (value instanceof THREE.Texture) value.dispose();
+    for (const [key, value] of Object.entries(item)) {
+      // The reflection map is shared by every truck that gets built.
+      if (key !== "envMap" && value instanceof THREE.Texture) value.dispose();
     }
     item.dispose();
   }

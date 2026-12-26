@@ -1,10 +1,14 @@
 import * as THREE from "three";
+import { needleAngle, RPM_MAX, SPEED_MAX } from "./cabCockpit";
 import type { DockStatus, RigState } from "./types";
-import { articulation, JACKKNIFE_LIMIT, JACKKNIFE_WARN, semiArticulationWarn } from "./physics";
+import { articulation, JACKKNIFE_WARN, semiArticulationWarn } from "./physics";
 
 export interface LiveCabDisplays {
   clusterTexture: THREE.CanvasTexture;
   navTexture: THREE.CanvasTexture;
+  /** Physical needles, set once the cluster is built. */
+  speedNeedle: THREE.Object3D | null;
+  rpmNeedle: THREE.Object3D | null;
   update(rig: RigState, dock: DockStatus | null, braking: boolean, rpm: number): void;
   dispose(): void;
 }
@@ -327,142 +331,6 @@ export function createBlueGlowDecalTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Steering wheel central Scania-inspired Griffin/Crown shield emblem.
- */
-export function createSteeringEmblemTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const [canvas, ctx] = makeCanvas(size, size);
-  ctx.clearRect(0, 0, size, size);
-
-  const cx = size / 2;
-  const cy = size / 2;
-
-  // Satin chrome shield outline
-  const drawShield = (scale: number) => {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 108 * scale);
-    ctx.bezierCurveTo(cx + 85 * scale, cy - 104 * scale, cx + 102 * scale, cy - 68 * scale, cx + 96 * scale, cy + 5 * scale);
-    ctx.bezierCurveTo(cx + 88 * scale, cy + 68 * scale, cx + 40 * scale, cy + 102 * scale, cx, cy + 114 * scale);
-    ctx.bezierCurveTo(cx - 40 * scale, cy + 102 * scale, cx - 88 * scale, cy + 68 * scale, cx - 96 * scale, cy + 5 * scale);
-    ctx.bezierCurveTo(cx - 102 * scale, cy - 68 * scale, cx - 85 * scale, cy - 104 * scale, cx, cy - 108 * scale);
-    ctx.closePath();
-  };
-
-  const chromeGrad = ctx.createLinearGradient(0, 16, size, size - 16);
-  chromeGrad.addColorStop(0, "#f2f5f8");
-  chromeGrad.addColorStop(0.5, "#a6b0ba");
-  chromeGrad.addColorStop(1, "#e2e8ee");
-  drawShield(1.0);
-  ctx.fillStyle = chromeGrad;
-  ctx.fill();
-
-  drawShield(0.88);
-  const innerGrad = ctx.createRadialGradient(cx, cy - 20, 10, cx, cy, 98);
-  innerGrad.addColorStop(0, "#233c63");
-  innerGrad.addColorStop(1, "#0c182c");
-  ctx.fillStyle = innerGrad;
-  ctx.fill();
-
-  // Inner circle ring
-  ctx.strokeStyle = "#d8e0e8";
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.arc(cx, cy + 8, 56, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Stylized crowned griffin silhouette in chrome/gold
-  ctx.fillStyle = "#e8edf2";
-  ctx.beginPath();
-  ctx.arc(cx - 4, cy + 10, 26, 0.2, Math.PI * 1.65);
-  ctx.lineTo(cx + 28, cy - 12);
-  ctx.lineTo(cx + 18, cy + 4);
-  ctx.lineTo(cx + 34, cy + 10);
-  ctx.lineTo(cx + 12, cy + 20);
-  ctx.closePath();
-  ctx.fill();
-
-  // Golden crown above
-  ctx.fillStyle = "#e2b84a";
-  ctx.beginPath();
-  ctx.moveTo(cx - 24, cy - 22);
-  ctx.lineTo(cx - 28, cy - 42);
-  ctx.lineTo(cx - 12, cy - 30);
-  ctx.lineTo(cx, cy - 48);
-  ctx.lineTo(cx + 12, cy - 30);
-  ctx.lineTo(cx + 28, cy - 42);
-  ctx.lineTo(cx + 24, cy - 22);
-  ctx.closePath();
-  ctx.fill();
-
-  // Subtle top text arc
-  ctx.fillStyle = "#dce4ec";
-  ctx.font = "700 20px 'Barlow Condensed', sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText("NORDIC V8", cx, cy - 64);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-/**
- * Steering wheel thumb-button cluster texture (left, right, or bottom pod).
- */
-export function createThumbPodTexture(kind: "left" | "right" | "bottom"): THREE.CanvasTexture {
-  const w = 256;
-  const h = 160;
-  const [canvas, ctx] = makeCanvas(w, h);
-
-  ctx.fillStyle = "#16191f";
-  ctx.fillRect(0, 0, w, h);
-
-  // Outer silver bezel inset
-  ctx.strokeStyle = "#8a929c";
-  ctx.lineWidth = 6;
-  ctx.strokeRect(4, 4, w - 8, h - 8);
-
-  const drawBtn = (x: number, y: number, bw: number, bh: number, label: string, accent = "#e6eef8") => {
-    ctx.fillStyle = "#222730";
-    ctx.beginPath();
-    ctx.roundRect(x, y, bw, bh, 8);
-    ctx.fill();
-    ctx.strokeStyle = "#3a424e";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.font = "600 22px sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, x + bw / 2, y + bh / 2 + 1);
-  };
-
-  if (kind === "left") {
-    drawBtn(16, 18, 66, 56, "VOL+", "#dce8f8");
-    drawBtn(16, 86, 66, 56, "VOL-", "#dce8f8");
-    drawBtn(94, 18, 68, 56, "◄", "#8fd3ff");
-    drawBtn(172, 18, 68, 56, "►", "#8fd3ff");
-    drawBtn(94, 86, 68, 56, "📞", "#6ce098");
-    drawBtn(172, 86, 68, 56, "MIC", "#dce8f8");
-  } else if (kind === "right") {
-    drawBtn(16, 18, 68, 56, "▲", "#dce8f8");
-    drawBtn(16, 86, 68, 56, "▼", "#dce8f8");
-    drawBtn(94, 42, 68, 76, "OK", "#8fd3ff");
-    drawBtn(172, 18, 68, 56, "MENU", "#dce8f8");
-    drawBtn(172, 86, 68, 56, "BACK", "#f0b868");
-  } else {
-    drawBtn(16, 26, 50, 108, "CRZ", "#78d8ff");
-    drawBtn(74, 26, 50, 108, "RES", "#dce8f8");
-    drawBtn(132, 26, 50, 108, "SET", "#dce8f8");
-    drawBtn(190, 26, 50, 108, "OFF", "#f09080");
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
  * Center stack lower HVAC climate control + backlit Scania rocker switch bank texture.
  */
 export function createCenterSwitchesTexture(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
@@ -690,14 +558,14 @@ export function createInfotainmentBezelTexture(): { map: THREE.CanvasTexture; em
 
 /**
  * Live dynamic CanvasTextures for:
- *  1) Scania dual-dial + central TFT digital instrument cluster
+ *  1) Driver display between the dials
  *  2) Center-stack infotainment GPS / Dock-Alignment radar display
  */
 export function createLiveCabDisplays(): LiveCabDisplays {
-  const [cCluster, kCtx] = makeCanvas(1024, 440);
+  const [cCluster, kCtx] = makeCanvas(512, 828);
   const clusterTexture = new THREE.CanvasTexture(cCluster);
   clusterTexture.colorSpace = THREE.SRGBColorSpace;
-  clusterTexture.anisotropy = 8;
+  clusterTexture.anisotropy = 16;
 
   const [cNav, nCtx] = makeCanvas(512, 340);
   const navTexture = new THREE.CanvasTexture(cNav);
@@ -706,150 +574,125 @@ export function createLiveCabDisplays(): LiveCabDisplays {
 
   let lastDraw = -1;
 
-  const drawCluster = (rig: RigState, dock: DockStatus | null, braking: boolean, rpm: number) => {
+  const drawCluster = (rig: RigState, dock: DockStatus | null, braking: boolean) => {
     const w = cCluster.width;
     const h = cCluster.height;
-    kCtx.fillStyle = "#080c12";
+    const font = (weight: number, px: number) => `${weight} ${px}px 'Barlow Condensed', sans-serif`;
+    kCtx.fillStyle = "#05080c";
     kCtx.fillRect(0, 0, w, h);
+    kCtx.textBaseline = "alphabetic";
+    const rule = (y: number) => {
+      kCtx.fillStyle = "#26323d";
+      kCtx.fillRect(28, y, w - 56, 2);
+    };
 
-    // Subtle dark brushed metallic cluster backdrop
-    const bg = kCtx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0, "#121822");
-    bg.addColorStop(0.5, "#0a0e14");
-    bg.addColorStop(1, "#06080c");
-    kCtx.fillStyle = bg;
-    kCtx.fillRect(0, 0, w, h);
-
-    const kmh = Math.abs(rig.speed) * 3.6;
-    const rpmNorm = Math.min(1, rpm / 3000);
-
-    // --- LEFT DIAL: SPEEDOMETER (0 - 120 km/h) ---
-    drawAnalogDial(kCtx, 206, 228, 174, {
-      minAngle: Math.PI * 0.78,
-      maxAngle: Math.PI * 2.22,
-      valueNorm: Math.min(1, kmh / 120),
-      majorSteps: 6,
-      maxLabel: 120,
-      unit: "km/h",
-      accentArc: null,
-    });
-
-    // --- RIGHT DIAL: TACHOMETER (0 - 30 x100 RPM) ---
-    drawAnalogDial(kCtx, 818, 228, 174, {
-      minAngle: Math.PI * 0.78,
-      maxAngle: Math.PI * 2.22,
-      valueNorm: rpmNorm,
-      majorSteps: 6,
-      maxLabel: 30,
-      unit: "x100 rpm",
-      accentArc: { greenStart: 0.3, greenEnd: 0.58, redStart: 0.78 },
-    });
-
-    // --- CENTRAL TFT DRIVER INFORMATION DISPLAY ---
-    const tx = 398;
-    const ty = 46;
-    const tw = 228;
-    const th = 348;
-    const tftGrad = kCtx.createLinearGradient(tx, ty, tx, ty + th);
-    tftGrad.addColorStop(0, "#18334e");
-    tftGrad.addColorStop(0.45, "#0d1f33");
-    tftGrad.addColorStop(1, "#081422");
-    kCtx.fillStyle = tftGrad;
-    kCtx.beginPath();
-    kCtx.roundRect(tx, ty, tw, th, 14);
-    kCtx.fill();
-    kCtx.strokeStyle = "#4d78a0";
-    kCtx.lineWidth = 3;
-    kCtx.stroke();
-
-    // Top status bar on TFT
-    kCtx.fillStyle = "rgba(130,200,255,0.16)";
-    kCtx.fillRect(tx + 6, ty + 6, tw - 12, 34);
-    kCtx.fillStyle = "#b8dcf8";
-    kCtx.font = "600 18px 'Barlow Condensed', sans-serif";
+    // Status row
+    kCtx.fillStyle = "#9fb0be";
+    kCtx.font = font(500, 34);
     kCtx.textAlign = "left";
-    kCtx.fillText("SCANIA OPTICRUISE", tx + 16, ty + 29);
+    kCtx.fillText(new Date().toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit" }), 30, 52);
     kCtx.textAlign = "right";
-    kCtx.fillText("8.4 bar", tx + tw - 16, ty + 29);
+    kCtx.fillText("8,4 bar", w - 30, 52);
+    rule(72);
 
-    // Big Gear Badge + Digital Speed
-    const isRev = rig.gear === "R";
-    kCtx.fillStyle = isRev ? "#e88828" : "#3cc878";
+    // Speed and gear
+    const reverse = rig.gear === "R";
+    kCtx.fillStyle = "#ffffff";
+    kCtx.font = font(600, 190);
+    kCtx.textAlign = "right";
+    kCtx.fillText((Math.abs(rig.speed) * 3.6).toFixed(0), 290, 236);
+    kCtx.fillStyle = "#8c9caa";
+    kCtx.font = font(500, 36);
+    kCtx.textAlign = "left";
+    kCtx.fillText("km/h", 306, 236);
+    kCtx.strokeStyle = kCtx.fillStyle = reverse ? "#ffab3d" : "#58d98a";
+    kCtx.lineWidth = 5;
     kCtx.beginPath();
-    kCtx.roundRect(tx + 18, ty + 54, 72, 78, 10);
-    kCtx.fill();
-    kCtx.fillStyle = "#081018";
-    kCtx.font = "700 56px 'Barlow Condensed', sans-serif";
+    kCtx.roundRect(w - 128, 104, 92, 92, 14);
+    kCtx.stroke();
+    kCtx.font = font(700, 74);
     kCtx.textAlign = "center";
-    kCtx.textBaseline = "middle";
-    kCtx.fillText(rig.gear, tx + 54, ty + 96);
+    kCtx.fillText(rig.gear, w - 82, 176);
+    rule(272);
 
-    kCtx.fillStyle = "#f2f8ff";
-    kCtx.font = "700 62px 'Barlow Condensed', sans-serif";
-    kCtx.textAlign = "right";
-    kCtx.fillText(kmh.toFixed(0), tx + tw - 22, ty + 88);
-    kCtx.fillStyle = "#88b4d8";
-    kCtx.font = "600 18px sans-serif";
-    kCtx.fillText("km/h", tx + tw - 22, ty + 124);
-
-    // Articulation Angle Bar
+    // Rig seen from above, bent to the current articulation angle
     const art = articulation(rig);
-    const artDeg = (art * 180) / Math.PI;
     const warnLimit = rig.rigType === "dolly" ? JACKKNIFE_WARN : semiArticulationWarn();
     const warn = Math.abs(art) > warnLimit;
-    const gaugeMaxDeg = (JACKKNIFE_LIMIT * 180) / Math.PI;
-    kCtx.fillStyle = "#98bdd8";
-    kCtx.font = "600 17px 'Barlow Condensed', sans-serif";
-    kCtx.textAlign = "left";
-    kCtx.fillText("LEDVINKEL", tx + 18, ty + 160);
-    kCtx.textAlign = "right";
-    kCtx.fillStyle = warn ? "#ff8844" : "#eef6ff";
-    kCtx.fillText(`${artDeg.toFixed(0)}°`, tx + tw - 18, ty + 160);
-
-    // Bar background — full scale matches fifth-wheel hard stop (±120°).
-    const bx = tx + 18;
-    const by = ty + 174;
-    const bw = tw - 36;
-    kCtx.fillStyle = "#09121c";
-    kCtx.fillRect(bx, by, bw, 16);
-    kCtx.fillStyle = "#2b4258";
-    kCtx.fillRect(bx + bw / 2 - 1, by - 3, 2, 22);
-    const ratio = Math.max(-1, Math.min(1, artDeg / gaugeMaxDeg));
-    kCtx.fillStyle = warn ? "#ff6b35" : "#4ec2ff";
-    if (ratio >= 0) kCtx.fillRect(bx + bw / 2, by + 2, (bw / 2) * ratio, 12);
-    else kCtx.fillRect(bx + bw / 2 + (bw / 2) * ratio, by + 2, -(bw / 2) * ratio, 12);
-
-    // Dock distance readout
-    kCtx.fillStyle = "rgba(10,20,34,0.75)";
+    const cx = w * 0.32;
+    const hitchY = 402;
+    kCtx.fillStyle = "#dfe6ec";
     kCtx.beginPath();
-    kCtx.roundRect(tx + 14, ty + 206, tw - 28, 66, 8);
+    kCtx.roundRect(cx - 27, hitchY - 104, 54, 42, 9);
     kCtx.fill();
-    kCtx.fillStyle = "#8ab0cc";
-    kCtx.font = "600 16px 'Barlow Condensed', sans-serif";
-    kCtx.textAlign = "left";
-    kCtx.fillText("LASTKAJ", tx + 26, ty + 228);
-    kCtx.fillStyle = dock?.inside ? "#5ce68a" : "#f2c652";
-    kCtx.font = "700 28px 'Barlow Condensed', sans-serif";
-    kCtx.textAlign = "left";
-    const dockTxt = dock
-      ? dock.inside
-        ? "I LÄGE – OK"
-        : `${dock.distance.toFixed(1)} m`
-      : "REDO";
-    kCtx.fillText(dockTxt, tx + 26, ty + 256);
+    kCtx.fillStyle = "#74838f";
+    kCtx.fillRect(cx - 24, hitchY - 58, 48, 56);
+    kCtx.save();
+    kCtx.translate(cx, hitchY);
+    kCtx.rotate(-art);
+    kCtx.strokeStyle = kCtx.fillStyle = warn ? "#ff7a3c" : "#4db5f5";
+    kCtx.lineWidth = 5;
+    kCtx.fillRect(-3, -4, 6, 26);
+    kCtx.strokeRect(-26, 20, 52, 142);
+    kCtx.restore();
+    kCtx.fillStyle = "#8c9caa";
+    kCtx.font = font(500, 34);
+    kCtx.textAlign = "right";
+    kCtx.fillText("Ledvinkel", w - 34, 352);
+    kCtx.fillStyle = warn ? "#ff7a3c" : "#ffffff";
+    kCtx.font = font(600, 92);
+    kCtx.fillText(`${Math.abs((art * 180) / Math.PI).toFixed(0)}°`, w - 30, 440);
+    rule(590);
 
-    // Bottom telltale icons (brakes, lights, fuel)
-    const icons: Array<[string, string]> = [
-      [braking ? "((P))" : "●", braking ? "#ff4a3a" : "#3a5670"],
-      ["≡D", "#54e08a"],
-      ["AIR OK", "#78c8f8"],
-      ["⛽ 78%", "#d8e6f4"],
-    ];
-    icons.forEach(([txt, col], idx) => {
-      kCtx.fillStyle = col;
-      kCtx.font = "700 17px 'Barlow Condensed', sans-serif";
+    // Dock distance
+    kCtx.fillStyle = "#8c9caa";
+    kCtx.font = font(500, 34);
+    kCtx.textAlign = "left";
+    kCtx.fillText("Lastkaj", 32, 652);
+    kCtx.textAlign = "right";
+    kCtx.fillStyle = dock?.inside ? "#58d98a" : "#ffffff";
+    kCtx.font = font(600, 62);
+    kCtx.fillText(dock ? (dock.inside ? "I läge" : `${dock.distance.toFixed(1).replace(".", ",")} m`) : "–", w - 32, 660);
+    rule(692);
+
+    // Telltales: parking brake, low beam, brake air
+    const lamp = (x: number, color: string, draw: () => void) => {
+      kCtx.save();
+      kCtx.translate(x, 754);
+      kCtx.strokeStyle = kCtx.fillStyle = color;
+      kCtx.lineWidth = 5;
+      draw();
+      kCtx.restore();
+    };
+    lamp(w * 0.22, braking ? "#ff4030" : "#2a333b", () => {
+      kCtx.beginPath();
+      kCtx.arc(0, 0, 22, 0, Math.PI * 2);
+      kCtx.moveTo(-26, -23);
+      kCtx.arc(0, 0, 34, Math.PI * 1.23, Math.PI * 0.77, true);
+      kCtx.moveTo(26, 23);
+      kCtx.arc(0, 0, 34, Math.PI * 0.23, -Math.PI * 0.23, true);
+      kCtx.stroke();
+      kCtx.fillRect(-3, -13, 6, 16);
+      kCtx.fillRect(-3, 8, 6, 6);
+    });
+    lamp(w * 0.5, "#46cf72", () => {
+      kCtx.beginPath();
+      kCtx.moveTo(4, -20);
+      kCtx.bezierCurveTo(38, -20, 38, 20, 4, 20);
+      kCtx.closePath();
+      kCtx.stroke();
+      for (let i = -1; i <= 1; i++) {
+        kCtx.beginPath();
+        kCtx.moveTo(-6, i * 14 - 3);
+        kCtx.lineTo(-32, i * 14 + 6);
+        kCtx.stroke();
+      }
+    });
+    lamp(w * 0.78, reverse ? "#ffab3d" : "#2a333b", () => {
+      kCtx.font = font(700, 50);
       kCtx.textAlign = "center";
-      kCtx.fillText(txt, tx + 32 + idx * 54, ty + th - 26);
+      kCtx.fillText("R", 0, 18);
+      kCtx.strokeRect(-26, -26, 52, 52);
     });
 
     clusterTexture.needsUpdate = true;
@@ -982,12 +825,17 @@ export function createLiveCabDisplays(): LiveCabDisplays {
   return {
     clusterTexture,
     navTexture,
+    speedNeedle: null,
+    rpmNeedle: null,
     update(rig, dock, braking, rpm) {
+      // The needles are real geometry and follow every frame.
+      if (this.speedNeedle) this.speedNeedle.rotation.z = needleAngle((Math.abs(rig.speed) * 3.6) / SPEED_MAX);
+      if (this.rpmNeedle) this.rpmNeedle.rotation.z = needleAngle(rpm / RPM_MAX);
       const now = performance.now();
       // Update displays smoothly at ~20 Hz (zero impact on FPS!)
       if (now - lastDraw < 48) return;
       lastDraw = now;
-      drawCluster(rig, dock, braking, rpm);
+      drawCluster(rig, dock, braking);
       drawNav(rig, dock);
     },
     dispose() {
@@ -995,130 +843,4 @@ export function createLiveCabDisplays(): LiveCabDisplays {
       navTexture.dispose();
     },
   };
-}
-
-function drawAnalogDial(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  r: number,
-  opts: {
-    minAngle: number;
-    maxAngle: number;
-    valueNorm: number;
-    majorSteps: number;
-    maxLabel: number;
-    unit: string;
-    accentArc: { greenStart: number; greenEnd: number; redStart: number } | null;
-  },
-): void {
-  // Dial face radial gradient
-  const grad = ctx.createRadialGradient(cx, cy, r * 0.15, cx, cy, r);
-  grad.addColorStop(0, "#152232");
-  grad.addColorStop(0.75, "#0a1018");
-  grad.addColorStop(1, "#05070b");
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Outer satin chrome bezel ring
-  const ringGrad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
-  ringGrad.addColorStop(0, "#dce4ec");
-  ringGrad.addColorStop(0.5, "#5c6874");
-  ringGrad.addColorStop(1, "#b8c4d0");
-  ctx.strokeStyle = ringGrad;
-  ctx.lineWidth = 10;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 4, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Subtle glowing inner cyan ring
-  ctx.strokeStyle = "rgba(90,185,245,0.45)";
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r - 16, opts.minAngle, opts.maxAngle);
-  ctx.stroke();
-
-  const span = opts.maxAngle - opts.minAngle;
-
-  // Optional eco-green & redline arcs on tachometer
-  if (opts.accentArc) {
-    ctx.strokeStyle = "#34c86c";
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.arc(
-      cx,
-      cy,
-      r - 24,
-      opts.minAngle + span * opts.accentArc.greenStart,
-      opts.minAngle + span * opts.accentArc.greenEnd,
-    );
-    ctx.stroke();
-
-    ctx.strokeStyle = "#e83828";
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 24, opts.minAngle + span * opts.accentArc.redStart, opts.maxAngle);
-    ctx.stroke();
-  }
-
-  // Minor & major ticks + numerals
-  const totalTicks = opts.majorSteps * 4;
-  for (let i = 0; i <= totalTicks; i++) {
-    const t = i / totalTicks;
-    const a = opts.minAngle + t * span;
-    const isMajor = i % 4 === 0;
-    const rOut = r - 18;
-    const rIn = isMajor ? r - 38 : r - 28;
-    ctx.strokeStyle = isMajor ? "#eef6ff" : "rgba(180,210,235,0.55)";
-    ctx.lineWidth = isMajor ? 3.5 : 1.8;
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(a) * rIn, cy + Math.sin(a) * rIn);
-    ctx.lineTo(cx + Math.cos(a) * rOut, cy + Math.sin(a) * rOut);
-    ctx.stroke();
-
-    if (isMajor) {
-      const val = Math.round(t * opts.maxLabel);
-      const rTxt = r - 60;
-      ctx.fillStyle = "#e8f2fc";
-      ctx.font = "700 24px 'Barlow Condensed', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText(String(val), cx + Math.cos(a) * rTxt, cy + Math.sin(a) * rTxt);
-    }
-  }
-
-  // Unit text
-  ctx.fillStyle = "#88b2d4";
-  ctx.font = "600 18px sans-serif";
-  ctx.textAlign = "center";
-  ctx.fillText(opts.unit, cx, cy + r * 0.52);
-
-  // Illuminated orange-red needle
-  const na = opts.minAngle + Math.max(0, Math.min(1, opts.valueNorm)) * span;
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(na);
-  ctx.shadowColor = "#ff4420";
-  ctx.shadowBlur = 12;
-  ctx.fillStyle = "#ff4c2a";
-  ctx.beginPath();
-  ctx.moveTo(-18, -5);
-  ctx.lineTo(r - 24, -1.6);
-  ctx.lineTo(r - 24, 1.6);
-  ctx.lineTo(-18, 5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Metallic center needle cap
-  const capGrad = ctx.createRadialGradient(cx - 4, cy - 4, 2, cx, cy, 20);
-  capGrad.addColorStop(0, "#d4dce4");
-  capGrad.addColorStop(0.5, "#3a424c");
-  capGrad.addColorStop(1, "#12161c");
-  ctx.fillStyle = capGrad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 20, 0, Math.PI * 2);
-  ctx.fill();
 }
