@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { IDLE_RPM } from "./drivetrain";
 import { buildScaniaCabInterior } from "./cabInterior";
+import { mergeStatic } from "./mergeStatic";
 import type { LiveCabDisplays } from "./cabTextures";
 import {
   TRACTOR,
@@ -31,9 +32,12 @@ export interface TruckVisual {
   cabShell: THREE.Group;
   /** Opaque panels behind the side windows; hide them when the interior is shown from outside. */
   windowBlinds: THREE.Object3D[];
+  /** Mirrors as seen from outside; VR puts its own, working ones in their place. */
+  sideMirrors: THREE.Group;
   reverseLights: THREE.Mesh[];
   brakeLights: THREE.Mesh[];
   rigType: RigType;
+  merged: boolean;
 }
 
 function mat(color: number, extras: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial {
@@ -576,16 +580,18 @@ export function createTruckVisual(): TruckVisual {
   tractor.add(cabShell);
 
   // --- AERODYNAMIC EXTERIOR SIDE MIRRORS (visible in both exterior & side views!) ---
+  const sideMirrors = new THREE.Group();
+  tractor.add(sideMirrors);
   for (const side of [-1, 1]) {
     const mirrorBaseZ = cabZ + 0.92;
     // Upper & lower tubular mirror arms
-    tractor.add(box(0.56, 0.045, 0.045, dark, side * 1.48, 2.56, mirrorBaseZ));
-    tractor.add(box(0.52, 0.045, 0.045, dark, side * 1.46, 2.02, mirrorBaseZ));
+    sideMirrors.add(box(0.56, 0.045, 0.045, dark, side * 1.48, 2.56, mirrorBaseZ));
+    sideMirrors.add(box(0.52, 0.045, 0.045, dark, side * 1.46, 2.02, mirrorBaseZ));
     // Sculpted aerodynamic main + lower wide-angle mirror casing
-    tractor.add(box(0.11, 0.58, 0.26, dark, side * 1.78, 2.34, mirrorBaseZ));
-    tractor.add(box(0.10, 0.18, 0.22, dark, side * 1.78, 1.94, mirrorBaseZ));
+    sideMirrors.add(box(0.11, 0.58, 0.26, dark, side * 1.78, 2.34, mirrorBaseZ));
+    sideMirrors.add(box(0.10, 0.18, 0.22, dark, side * 1.78, 1.94, mirrorBaseZ));
     // Reflective glass face on rear of exterior mirror casing
-    tractor.add(box(0.02, 0.52, 0.21, chrome, side * 1.78, 2.34, mirrorBaseZ - 0.13, false));
+    sideMirrors.add(box(0.02, 0.52, 0.21, chrome, side * 1.78, 2.34, mirrorBaseZ - 0.13, false));
   }
 
   // Cab / Hyttvy convention (see cabInterior.ts): +X = driver's LEFT, -X = driver's RIGHT.
@@ -897,6 +903,8 @@ export function createTruckVisual(): TruckVisual {
     cabDisplays,
     cabShell,
     windowBlinds,
+    merged: false,
+    sideMirrors,
     reverseLights,
     brakeLights,
     rigType,
@@ -958,6 +966,28 @@ export function updateTruckVisual(
 
   if (visual.cabInterior.visible) {
     visual.cabDisplays.update(state, dock, braking, rpm);
+  }
+}
+
+/** Join the parts that never move; the truck must have its final materials. */
+export function mergeTruckVisual(visual: TruckVisual): void {
+  if (visual.merged) return;
+  visual.merged = true;
+  const { tractor, trailer, dolly, cabInterior, cabShell, sideMirrors, steerWheel, cabDisplays } = visual;
+  const wheels = [...visual.frontWheels, ...visual.rollingWheels, ...visual.dollyWheels];
+  const lights = [...visual.reverseLights, ...visual.brakeLights];
+  const needles = [cabDisplays.speedNeedle, cabDisplays.rpmNeedle].filter((needle) => needle !== null);
+  mergeStatic(tractor, [cabInterior, cabShell, sideMirrors, ...wheels, ...lights]);
+  mergeStatic(trailer, [...wheels, ...lights]);
+  mergeStatic(dolly, [...wheels, ...lights]);
+  mergeStatic(cabInterior, [steerWheel, ...needles]);
+  mergeStatic(cabShell, visual.windowBlinds);
+  mergeStatic(sideMirrors);
+  mergeStatic(steerWheel);
+  for (const wheel of new Set(wheels)) {
+    // The first child is the part that rolls.
+    mergeStatic(wheel, [wheel.children[0]]);
+    mergeStatic(wheel.children[0]);
   }
 }
 

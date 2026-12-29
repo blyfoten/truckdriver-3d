@@ -43,8 +43,9 @@ import {
 } from "./rigConfig";
 import { TireTracks } from "./tracks";
 import { mirrorHousingTexture, realisticSkyTexture } from "./textures";
-import { createTruckVisual, disposeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
+import { createTruckVisual, disposeTruckVisual, mergeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
 import type { BirdView, CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
+import { VrCockpit } from "./vr";
 import { buildYard, disposeYard, updateDockZone, type YardBuild } from "./yard";
 
 /** Level intro: hold over the dock, pan to the truck; in cab view a CabFlight follows. Seconds. */
@@ -134,6 +135,10 @@ export class Game {
   /** Turns the cab reflections with the truck; shared by all cab materials. */
   private readonly cabEnvTurn = new THREE.Euler();
   private lastGamepadConnected = false;
+  private readonly vr: VrCockpit;
+  private readonly sun = new THREE.DirectionalLight(0xfff5df, 1.92);
+  private cameraModeBeforeVr: CameraMode = "cab";
+  private vrFrame = 0;
 
   private readonly root: HTMLElement;
 
@@ -177,10 +182,15 @@ export class Game {
     this.overlayScene.add(this.leftMirrorMesh, this.mirrorFrameL, this.rightMirrorMesh, this.mirrorFrameR);
     this.overlayCam.position.z = 1;
 
+    this.vr = new VrCockpit(this.renderer, [this.leftRT.texture, this.rightRT.texture]);
+    this.scene.add(this.vr.cab);
+    void this.offerVr();
+
     this.input = new Input(canvas);
     this.input.bindTouch(this.root);
     this.truck = createTruckVisual();
     applyCabReflections(this.truck.cabInterior, this.cabEnv, this.cabEnvTurn);
+    mergeTruckVisual(this.truck);
     this.scene.add(this.truck.root);
     this.scene.add(this.tracks.group);
     this.scene.add(this.marks.group);
@@ -350,7 +360,7 @@ export class Game {
     this.scene.add(this.skyDome);
 
     const hemi = new THREE.HemisphereLight(0xf2f7ff, 0x5c6254, 1.18);
-    const sun = new THREE.DirectionalLight(0xfff5df, 1.92);
+    const sun = this.sun;
     const fill = new THREE.DirectionalLight(0xbed6ee, 0.48);
     fill.position.set(-24, 18, -16);
     sun.position.set(32, 44, 20);
@@ -440,6 +450,109 @@ export class Game {
     });
   }
 
+  /** Show "Kör i VR" where there is a headset; /vr also says so when there is none. */
+  private async offerVr(): Promise<void> {
+    const button = this.root.querySelector<HTMLButtonElement>("#btn-vr");
+    const note = this.root.querySelector<HTMLElement>("#vr-note");
+    if (!button || !note) return;
+    const asked = new URLSearchParams(location.search).has("vr");
+    const refresh = async () => {
+      const supported = await VrCockpit.supported();
+      button.hidden = !supported;
+      note.hidden = supported || !asked;
+      note.textContent = "Inget VR-headset hittades. Öppna sidan i headsetets webbläsare, eller anslut headsetet till datorn.";
+    };
+    button.addEventListener("click", () => void this.enterVr());
+    navigator.xr?.addEventListener("devicechange", () => void refresh());
+    await refresh();
+  }
+
+  private async enterVr(): Promise<void> {
+    void this.audio.resume();
+    try {
+      await this.vr.enter(() => this.leaveVr());
+    } catch (error) {
+      console.warn("VR kunde inte startas", error);
+      const note = this.root.querySelector<HTMLElement>("#vr-note");
+      if (note) {
+        note.hidden = false;
+        note.textContent = "VR kunde inte startas. Kontrollera att headsetet är på och försök igen.";
+      }
+      return;
+    }
+    this.cameraModeBeforeVr = this.cameraMode;
+    this.cameraMode = "cab";
+    this.introTime = null;
+    this.flight = null;
+    this.setVrQuality(true);
+    this.showVrLevels();
+  }
+
+  private leaveVr(): void {
+    this.cameraMode = this.cameraModeBeforeVr;
+    this.setVrQuality(false);
+    this.resize();
+  }
+
+  /** A headset draws everything twice at 72+ frames per second, so shadows and mirrors get lighter. */
+  private setVrQuality(vr: boolean): void {
+    this.sun.shadow.mapSize.setScalar(vr ? 1024 : 2048);
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    for (const target of [this.leftRT, this.rightRT]) target.setSize(vr ? 310 : 420, vr ? 500 : 680);
+    this.vrFrame = 0;
+  }
+
+  private showVrLevels(): void {
+    this.vr.openMenu({
+      title: "Backa Lastbil 3D",
+      lines: [
+        "Spak: styr · Höger avtryckare: framåt · Vänster: bakåt / broms",
+        "Grepp: handbroms · A/X: centrera sätet · B/Y: meny",
+      ],
+      items: [
+        ...LEVELS.map((level) => {
+          const best = loadBest(level.id);
+          return {
+            label: `${level.id}. ${level.name}`,
+            note: best ? `${formatTime(best.time)} ${starsLabel(best.stars)}` : undefined,
+            run: () => void this.startLevel(level.id),
+          };
+        }),
+        { label: "Avsluta VR", run: () => this.vr.exit() },
+      ],
+    });
+  }
+
+  private showVrPause(): void {
+    this.vr.openMenu({
+      title: "Paus",
+      lines: [`Bana ${this.level.id} · ${this.level.name} · Mål: kaj ${this.level.dock.bay}`],
+      items: [
+        { label: "Fortsätt", run: () => this.vr.closeMenu() },
+        { label: "Omstart", run: () => void this.startLevel(this.level.id) },
+        { label: "Banor", run: () => this.showMenu() },
+        { label: "Avsluta VR", run: () => this.vr.exit() },
+      ],
+    });
+  }
+
+  private updateVrStatus(): void {
+    const art = Math.abs(articulation(this.rig));
+    const warnAt = this.rig.rigType === "dolly" ? JACKKNIFE_WARN : semiArticulationWarn();
+    const dock = evaluateDock(this.rig, this.level.dock);
+    const { time, omtag, collisions } = this.score;
+    if (this.collisionFlash > 0) this.vr.setStatus("Kollision · +3 s", true);
+    else if (dock.inside) this.vr.setStatus("I läge – håll still", false);
+    else if (art > warnAt) this.vr.setStatus("Ledvinkel hög", true);
+    else {
+      this.vr.setStatus(
+        `Mål: kaj ${this.level.dock.bay}  ·  ${formatTime(time)}  ·  Omtag ${omtag}  ·  Kollisioner ${collisions}`,
+        false,
+      );
+    }
+  }
+
   private showMenu(): void {
     this.phase = "menu";
     this.introTime = null;
@@ -470,6 +583,7 @@ export class Game {
         });
       });
     }
+    if (this.vr.active) this.showVrLevels();
   }
 
   /** Fullscreen + landscape where the browser allows it (Android). Needs a tap to be granted. */
@@ -487,7 +601,7 @@ export class Game {
   }
 
   private async startLevel(id: number): Promise<void> {
-    if (this.phase !== "playing") void this.enterLandscape();
+    if (this.phase !== "playing" && !this.vr.active) void this.enterLandscape();
     await this.audio.resume();
     this.level = getLevel(id);
     if (!this.yard || this.yardLevelId !== this.level.id) {
@@ -510,7 +624,7 @@ export class Game {
     this.hitAt = null;
     this.drivetrain.reset();
     this.birdDistance = 0;
-    this.introTime = 0;
+    this.introTime = this.vr.active ? null : 0;
     this.introControlsHeld = true;
     this.flight = null;
     this.phase = "playing";
@@ -521,6 +635,13 @@ export class Game {
     if (this.yard) this.yard.group.visible = true;
     this.root.classList.remove("menu", "complete", "editor");
     this.root.classList.add("playing");
+    if (this.vr.active) {
+      this.vr.closeMenu();
+      this.vr.fadeIn();
+      this.vrFrame = 0;
+    }
+    // Not done while editing, where every step of a slider builds a new truck.
+    mergeTruckVisual(this.truck);
     this.truck.cabInterior.visible = true;
     const initialDock = evaluateDock(this.rig, this.level.dock);
     updateTruckVisual(this.truck, this.rig, 0, false, initialDock);
@@ -628,6 +749,13 @@ export class Game {
     const dt = Math.min(0.05, elapsed);
     this.lastFrame = now;
     const input = this.input.sample({ speed: this.rig.speed });
+    if (this.vr.active) {
+      this.vr.sample(input, this.rig.speed);
+      if (this.vr.menuPressed && this.phase === "playing") {
+        if (this.vr.menuOpen) this.vr.closeMenu();
+        else this.showVrPause();
+      }
+    }
 
     if (input.muteToggle) {
       this.muted = !this.muted;
@@ -636,8 +764,10 @@ export class Game {
     }
 
     // A phone held upright shows "turn your phone" instead; the level waits behind it.
-    const waiting = this.phase === "playing" && IS_PHONE && window.innerHeight > window.innerWidth;
-    this.root.classList.toggle("rotate", waiting);
+    const upright =
+      this.phase === "playing" && IS_PHONE && window.innerHeight > window.innerWidth && !this.vr.active;
+    this.root.classList.toggle("rotate", upright);
+    const waiting = upright || (this.vr.active && this.vr.menuOpen);
     if (this.phase === "playing" && !waiting) {
       if (input.cameraToggle) {
         this.cameraMode = this.cameraMode === "cab" ? "bird" : "cab";
@@ -657,7 +787,7 @@ export class Game {
         rotor.rotation.z -= dt * 0.55;
       }
       this.yard.marker.visible =
-        this.phase === "playing" && (this.introTime !== null || this.cameraMode === "bird");
+        this.phase === "playing" && (this.introTime !== null || this.cameraMode === "bird" || this.vr.active);
       this.yard.marker.position.y = 6.2 + Math.sin(now * 0.004) * 0.6;
       this.yard.marker.rotation.y = now * 0.001;
     }
@@ -677,7 +807,13 @@ export class Game {
     );
 
     this.updateCameras(dt, input.look);
-    this.render();
+    if (this.vr.active) {
+      this.vr.update(dt, this.rig);
+      this.updateVrStatus();
+      this.renderVr();
+    } else {
+      this.render();
+    }
     this.updateHud();
     this.audio.update(dt, {
       rpm: this.drivetrain.rpm,
@@ -756,6 +892,7 @@ export class Game {
         this.score.collisions += 1;
         this.score.time += 3;
         this.audio.collision();
+        this.vr.buzz(0.8, 180);
       }
       this.hitAt = { x: this.rig.x, z: this.rig.z };
     } else {
@@ -793,6 +930,21 @@ export class Game {
     updateTruckVisual(this.truck, this.rig, this.distance, braking, dock, this.drivetrain.rpm);
   }
 
+  private showVrResult(stars: number): void {
+    const { time, omtag, collisions } = this.score;
+    const last = this.level.id >= LEVELS.length;
+    this.vr.openMenu({
+      title: `I kaj!  ${starsLabel(stars)}`,
+      lines: [`Tid ${formatTime(time)} · Omtag ${omtag} · Kollisioner ${collisions}`],
+      items: [
+        { label: last ? "Till bana 1" : "Nästa bana", run: () => void this.startLevel(last ? 1 : this.level.id + 1) },
+        { label: "Kör igen", run: () => void this.startLevel(this.level.id) },
+        { label: "Banor", run: () => this.showMenu() },
+        { label: "Avsluta VR", run: () => this.vr.exit() },
+      ],
+    });
+  }
+
   private completeLevel(): void {
     this.phase = "complete";
     this.flight = null;
@@ -805,6 +957,7 @@ export class Game {
       stars,
     });
     this.audio.success();
+    if (this.vr.active) this.showVrResult(stars);
     const panel = this.root.querySelector("#complete-panel");
     if (panel) {
       panel.innerHTML = `
@@ -912,6 +1065,7 @@ export class Game {
   }
 
   private insideCab(): boolean {
+    if (this.vr.active) return true;
     if (this.phase !== "playing" || this.introTime !== null) return false;
     return this.flight ? this.flight.inside : this.cameraMode === "cab";
   }
@@ -1105,6 +1259,32 @@ export class Game {
     (window as unknown as { __mirrorProbe?: typeof probe }).__mirrorProbe = probe;
   }
 
+  private renderVr(): void {
+    const { renderer, truck, vr } = this;
+    // Everything but the truck stands still, so a parked rig needs no new shadows.
+    renderer.shadowMap.needsUpdate = this.vrFrame < 4 || Math.abs(this.rig.speed) > 0.001;
+
+    // One mirror per frame. They are ordinary renders, so the headset's stereo camera is set aside.
+    const left = this.vrFrame % 2 === 0;
+    const headset = renderer.getRenderTarget();
+    renderer.xr.enabled = false;
+    truck.cabInterior.visible = false;
+    truck.sideMirrors.visible = false;
+    vr.cab.visible = false;
+    renderer.setRenderTarget(left ? this.leftRT : this.rightRT);
+    renderer.render(this.scene, left ? this.leftMirrorCam : this.rightMirrorCam);
+    renderer.setRenderTarget(headset);
+    renderer.xr.enabled = true;
+    truck.cabInterior.visible = true;
+    vr.cab.visible = true;
+
+    truck.cabShell.visible = false;
+    renderer.render(this.scene, vr.camera);
+    truck.cabShell.visible = true;
+    truck.sideMirrors.visible = true;
+    this.vrFrame += 1;
+  }
+
   private render(): void {
     const w = this.root.clientWidth;
     const h = this.root.clientHeight;
@@ -1283,6 +1463,8 @@ export class Game {
   }
 
   private resize(): void {
+    // The headset decides the size while it is on.
+    if (this.renderer.xr.isPresenting) return;
     const w = this.root.clientWidth || window.innerWidth;
     const h = this.root.clientHeight || window.innerHeight;
     this.renderer.setSize(w, h, false);
@@ -1390,6 +1572,8 @@ function shellHtml(): string {
         <h1>Backa Lastbil 3D</h1>
         <p>Backa ekipaget till lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
         <div id="level-list" class="level-list"></div>
+        <button id="btn-vr" class="editor-launch" hidden>Kör i VR</button>
+        <p id="vr-note" hidden></p>
         <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>
         <p class="credits">Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat.</p>
       </div>

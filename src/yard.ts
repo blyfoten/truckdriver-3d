@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeStatic } from "./mergeStatic";
 import { headingForward } from "./math";
 import {
   asphaltTexture,
@@ -202,6 +203,7 @@ export function buildYard(level: LevelDef): YardBuild {
   addLamps(group, level, concrete);
   addSurroundingScenery(group, level, rotors);
 
+  mergeStatic(group, [dockZone, marker, ...rotors]);
   return { group, dockZone, dockMat, colliders, rotors, marker };
 }
 

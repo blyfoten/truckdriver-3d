@@ -50,7 +50,7 @@ export function swipeAxis(delta: number, travel: number, roomBefore: number, roo
   return Math.max(-1, Math.min(1, delta / Math.max(40, Math.min(travel, room))));
 }
 
-function deadzoneAxis(raw: number, dz = 0.08): number {
+export function deadzoneAxis(raw: number, dz = 0.08): number {
   if (Math.abs(raw) <= dz) return 0;
   const n = (Math.abs(raw) - dz) / (1 - dz);
   // Subtle progressive curve for fine reversing corrections while keeping full lock linear
