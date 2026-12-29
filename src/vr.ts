@@ -24,6 +24,11 @@ const EYE = new THREE.Vector3(0.56, 2.3, -0.57);
 /** Set back a little from the real ones, so the windscreen pillars do not hide them. */
 const MIRROR = { x: 1.66, y: 2.34, leftZ: 0.5, rightZ: 0.22, width: 0.42, height: 0.42 / 0.62 };
 
+/** Lean of the right controller (radians) for full lock; about as far as a wrist turns with ease. */
+const FULL_LEAN = (40 * Math.PI) / 180;
+/** How crooked a grip the "centre" button accepts as straight ahead. */
+const MAX_LEAN_OFFSET = (25 * Math.PI) / 180;
+
 function canvasTexture(width: number, height: number): [CanvasRenderingContext2D, THREE.CanvasTexture] {
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -73,6 +78,10 @@ export class VrCockpit {
   private readonly fade: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
 
   private needsCentring = false;
+  private rightHand: THREE.Object3D | null = null;
+  /** Last known lean of the right controller; kept while the headset loses sight of it. */
+  private lean = 0;
+  private straightLean = 0;
   /** Controls held since a menu closed must be let go before they drive the truck. */
   private waitForRelease = false;
   private held = new Set<string>();
@@ -243,7 +252,7 @@ export class VrCockpit {
 
   /** Read the headset controllers into the ordinary input state, and run the menu buttons. */
   sample(state: InputState, speed: number): void {
-    let steer = 0;
+    const steer = this.leanSteer();
     let rt = 0;
     let lt = 0;
     let handbrake = false;
@@ -252,13 +261,17 @@ export class VrCockpit {
 
     for (const { gamepad, handedness } of this.xrPads()) {
       // "xr-standard": 0 trigger, 1 grip, 4 A/X, 5 B/Y; the stick is on axes 2 and 3.
-      const x = deadzoneAxis(gamepad.axes[2] ?? 0, 0.1);
       const y = gamepad.axes[3] ?? 0;
-      if (Math.abs(x) > Math.abs(steer)) steer = x;
       if (Math.abs(y) > Math.abs(stickY)) stickY = y;
       const trigger = gamepad.buttons[0]?.value ?? 0;
-      if (handedness === "left") lt = Math.max(lt, trigger);
-      else rt = Math.max(rt, trigger);
+      if (handedness === "left") {
+        lt = Math.max(lt, trigger);
+      } else {
+        // Stick forward (negative) drives forward, back reverses; the triggers do the same.
+        const drive = -deadzoneAxis(y, 0.12);
+        rt = Math.max(rt, trigger, drive);
+        lt = Math.max(lt, -drive);
+      }
       if (gamepad.buttons[1]?.pressed) handbrake = true;
       if (gamepad.buttons[4]?.pressed) down.add("ok");
       if (gamepad.buttons[5]?.pressed) down.add("menu");
@@ -284,7 +297,10 @@ export class VrCockpit {
       if (pressed("down")) this.select((this.selected + 1) % menu.items.length);
     }
     const run = menu && pressed("ok") ? menu.items[this.selected].run : null;
-    if (!menu && pressed("ok")) this.recentre();
+    if (!menu && pressed("ok")) {
+      this.recentre();
+      this.straightLean = Math.max(-MAX_LEAN_OFFSET, Math.min(MAX_LEAN_OFFSET, this.lean));
+    }
     if (pressed("menu")) this.menuPressed = true;
     this.held = down;
 
@@ -308,6 +324,17 @@ export class VrCockpit {
       }
     }
     run?.();
+  }
+
+  /** -1..1 from how far the right controller leans to the side, however it is pitched or turned. */
+  private leanSteer(): number {
+    const hand = this.rightHand;
+    if (!hand) return 0;
+    if (hand.visible) {
+      const sideways = new THREE.Vector3(1, 0, 0).applyQuaternion(hand.quaternion);
+      this.lean = Math.asin(Math.max(-1, Math.min(1, -sideways.y)));
+    }
+    return deadzoneAxis(Math.max(-1, Math.min(1, (this.lean - this.straightLean) / FULL_LEAN)), 0.1);
   }
 
   private xrPads(): { gamepad: Gamepad; handedness: XRHandedness }[] {
@@ -363,6 +390,12 @@ export class VrCockpit {
     );
     ray.renderOrder = 950;
     controller.add(ray);
+    controller.addEventListener("connected", ({ data }) => {
+      if (data.handedness === "right" && data.gamepad) this.rightHand = controller;
+    });
+    controller.addEventListener("disconnected", () => {
+      if (this.rightHand === controller) this.rightHand = null;
+    });
     // Count only clicks that began on this menu: the trigger is also a pedal, and is usually
     // held down when the result comes up.
     controller.addEventListener("selectstart", () => {

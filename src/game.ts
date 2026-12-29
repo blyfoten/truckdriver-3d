@@ -507,8 +507,8 @@ export class Game {
     this.vr.openMenu({
       title: "Backa Lastbil 3D",
       lines: [
-        "Spak: styr · Höger avtryckare: framåt · Vänster: bakåt / broms",
-        "Grepp: handbroms · A/X: centrera sätet · B/Y: meny",
+        "Luta höger handkontroll: styr · Höger spak: framåt / bakåt",
+        "Grepp: handbroms · A/X: centrera säte och styrning · B/Y: meny",
       ],
       items: [
         ...LEVELS.map((level) => {
@@ -864,8 +864,9 @@ export class Game {
 
   private updatePlay(dt: number, input: ReturnType<Input["sample"]>): void {
     if (!this.yard) return;
-    const movingInput =
-      input.throttle > 0.05 || input.brake > 0.05 || Math.abs(input.steer) > 0.05 || input.handbrake;
+    // In VR a hand is never perfectly straight, so steering alone does not start the clock.
+    const steering = Math.abs(input.steer) > 0.05 && !this.vr.active;
+    const movingInput = input.throttle > 0.05 || input.brake > 0.05 || steering || input.handbrake;
     if (movingInput) this.score.started = true;
     if (this.score.started) this.score.time += dt;
 

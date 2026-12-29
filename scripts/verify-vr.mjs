@@ -129,12 +129,36 @@ for (const [name, yaw, pitch] of [["left", 0.95, 0], ["right", -1.1, 0], ["down"
 }
 await page.evaluate(() => window.__xr.quaternion.set(0, 0, 0, 1));
 
-await stick("left", 0.9, 0);
-await hold("left", "trigger", 0.7);
+// Lean the right controller (degrees, right = positive), pitched up like a joystick.
+const lean = (deg, pitch = 0.6) =>
+  page.evaluate(([a, p]) => {
+    const [sr, cr, sp, cp] = [Math.sin(-a / 2), Math.cos(a / 2), Math.sin(p / 2), Math.cos(p / 2)];
+    window.__xr.controllers.right.quaternion.set(cr * sp, -sr * sp, sr * cp, cr * cp);
+  }, [(deg * Math.PI) / 180, pitch]);
+const wanted = () => page.evaluate(() => window.__game.input.state.steer);
+await lean(0);
+await wait(200);
+check("upright controller steers straight", Math.abs(await wanted()) < 0.01);
+await lean(45, 0);
+await wait(200);
+check("leaning right gives full right", (await wanted()) > 0.95, `${await wanted()}`);
+await lean(-20);
+await wait(200);
+const half = await wanted();
+check("leaning a little left gives a little left", half < -0.2 && half > -0.7, `${half}`);
+s = await state();
+check("leaning alone does not start the clock", s.time === 0);
+await press("right", "a-button");
+check("A makes the current grip straight ahead", Math.abs(await wanted()) < 0.01, `${await wanted()}`);
+await lean(0);
+await press("right", "a-button");
+
+await lean(30);
+await stick("right", 0, 0.8);
 await wait(1200);
 s = await state();
-check("left trigger reverses, stick right steers right", s.speed < -0.2 && s.steer > 0.1, `${s.speed} ${s.steer}`);
-await stick("left", 0, 0);
+check("stick back reverses while leaning right steers right", s.speed < -0.2 && s.steer > 0.1, `${s.speed} ${s.steer}`);
+await lean(0);
 await press("right", "b-button");
 s = await state();
 check("B pauses", s.menu === "Paus");
@@ -146,14 +170,17 @@ await page.evaluate(() => (window.__game.rig.speed = 0));
 await press("right", "b-button");
 await wait(400);
 s = await state();
-check("held trigger does not drive on after the pause", s.menu === null && Math.abs(s.speed) < 0.02, `${s.speed}`);
-await hold("left", "trigger", 0);
+check("held stick does not drive on after the pause", s.menu === null && Math.abs(s.speed) < 0.02, `${s.speed}`);
+await stick("right", 0, 0);
 await wait(200);
-await hold("right", "trigger", 0.8);
+await stick("right", 0, -0.8);
 await wait(700);
 s = await state();
-check("right trigger drives forward", s.speed > 0.1, `${s.speed}`);
+check("stick forward drives forward", s.speed > 0.1, `${s.speed}`);
 
+await stick("right", 0, 0);
+await hold("right", "trigger", 0.8);
+await wait(200);
 await page.evaluate(() => window.__game.completeLevel());
 await wait(300);
 await hold("right", "trigger", 0);
