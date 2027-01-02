@@ -2,8 +2,7 @@ import * as THREE from "three";
 import { GameAudio } from "./audio";
 import { CabFlight, type FlightRoute } from "./cabFlight";
 import { applyCabReflections, cabReflections } from "./cabCockpit";
-import { rigCollides } from "./collision";
-import { evaluateDock, scoreStars } from "./docking";
+import { evaluateDock } from "./docking";
 import { Drivetrain } from "./drivetrain";
 import { Input } from "./input";
 import { LEVELS, getLevel } from "./levels";
@@ -15,13 +14,13 @@ import {
   articulation,
   createRig,
   gearLabel,
-  integrateRig,
   semiArticulationLimit,
   semiArticulationWarn,
   tractorCenter,
   trailerRear,
 } from "./physics";
-import { createFittedRig } from "./spawnFit";
+import { Leaderboard } from "./leaderboard";
+import { Run, rankedRig } from "./run";
 import {
   loadBest,
   loadBirdView,
@@ -57,8 +56,6 @@ import { buildYard, disposeYard, updateDockZone, type YardBuild } from "./yard";
 /** Level intro: hold over the dock, pan to the truck; in cab view a CabFlight follows. Seconds. */
 const INTRO_HOLD = 1.6;
 const INTRO_PAN = 1.5;
-/** Distance (m) the rig must leave a collision point before a new hit is penalised. */
-const COLLISION_RELEASE = 0.4;
 
 /** Automatic overhead view, and how far the player may move away from it. */
 const BIRD_DEFAULT: BirdView = { yaw: 0, tilt: Math.atan2(38, 21), zoom: 1 };
@@ -101,9 +98,9 @@ export class Game {
   private truck: TruckVisual;
   private yard: YardBuild | null = null;
   private level: LevelDef = LEVELS[0];
-  private rig: RigState = createRig(0, 0, 0, 0, "semitrailer");
-  private prevRig: RigState = createRig(0, 0, 0, 0, "semitrailer");
-  private score: ScoreState = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
+  /** The attempt being driven; outside a level, the truck standing in the menu or editor. */
+  private run = new Run(LEVELS[0], "semitrailer");
+  private readonly leaderboard: Leaderboard;
   private phase: GamePhase = "menu";
   private cameraMode: CameraMode = loadCameraMode();
   /** Seconds into the level intro, or null when it is not running. */
@@ -119,10 +116,8 @@ export class Game {
   private birdView: BirdView = loadBirdView(BIRD_DEFAULT);
   /** Smoothed copy of birdView that the camera actually uses. */
   private birdNow: BirdView = { ...this.birdView };
-  private hitAt: { x: number; z: number } | null = null;
   private yardLevelId = LEVELS[0].id;
   private lookYaw = 0;
-  private holdDock = 0;
   private collisionFlash = 0;
   private distance = 0;
   private braking = false;
@@ -223,6 +218,7 @@ export class Game {
     this.scene.add(this.editorGround);
     this.tracks.enabled = this.rigConfig.tireTracks;
     this.setupLights();
+    this.leaderboard = new Leaderboard(this.root);
     this.bindUi();
     this.audio.setMuted(this.muted);
     this.yard = buildYard(LEVELS[0], QUALITY[this.quality]);
@@ -246,7 +242,6 @@ export class Game {
   /**
    * Force trailer articulation relative to tractor heading (verification / debug).
    * Positive radians = trailer rear toward driver-right; negative = toward driver-left.
-   * Also syncs prevRig so the next collision check does not snap back.
    */
   setTrailerArticulation(radians: number): void {
     this.rig.trailerHeading = wrapAngle(this.rig.heading - radians);
@@ -255,7 +250,6 @@ export class Game {
     } else {
       this.rig.dollyHeading = this.rig.trailerHeading;
     }
-    this.prevRig = { ...this.rig };
     updateTruckVisual(this.truck, this.rig, this.distance, false);
     this.updateCameras(0, 0);
     this.updateHud();
@@ -452,6 +446,9 @@ export class Game {
     // Taps on the "turn your phone" screen must not skip the intro waiting behind it.
     this.root.querySelector(".rotate-screen")?.addEventListener("pointerdown", (event) => event.stopPropagation());
     this.root.querySelector("#btn-menu")?.addEventListener("click", () => this.showMenu());
+    this.root.querySelector("#btn-scores")?.addEventListener("click", () =>
+      this.leaderboard.open(this.level.id, rankedRig(this.rigConfig)),
+    );
     this.root.querySelector("#btn-editor")?.addEventListener("click", () => this.openEditor());
     this.root.querySelector("#btn-editor-menu")?.addEventListener("click", () => this.openEditor());
     this.root.querySelector("#btn-editor-back")?.addEventListener("click", () => this.closeEditor());
@@ -613,6 +610,7 @@ export class Game {
           <strong>${level.name}</strong>
           <em>${level.blurb}</em>
           <small>${bestText}</small>
+          <small class="world-best"></small>
         </button>`;
       }).join("");
       list.querySelectorAll<HTMLButtonElement>("[data-level]").forEach((btn) => {
@@ -621,6 +619,12 @@ export class Game {
         });
       });
     }
+    void this.leaderboard.best(rankedRig(this.rigConfig)).then((best) => {
+      for (const [level, entry] of best) {
+        const line = list?.querySelector(`[data-level="${level}"] .world-best`);
+        if (line) line.textContent = Leaderboard.label(entry);
+      }
+    });
     if (this.vr.active) this.showVrLevels();
   }
 
@@ -654,14 +658,10 @@ export class Game {
       this.scene.add(this.yard.group);
     }
     // Shift long rigs forward so the trailer never spawns through concrete walls.
-    this.rig = createFittedRig(this.level, this.rigConfig.rigType);
-    this.prevRig = { ...this.rig };
-    this.score = { time: 0, omtag: 0, collisions: 0, started: false, lastMotion: "none" };
-    this.holdDock = 0;
+    this.run = new Run(this.level, this.rigConfig.rigType);
     this.collisionFlash = 0;
     this.distance = 0;
     this.lookYaw = 0;
-    this.hitAt = null;
     this.drivetrain.reset();
     this.birdDistance = 0;
     this.introTime = this.vr.active ? null : 0;
@@ -905,66 +905,38 @@ export class Game {
     this.flight = new CabFlight(route, route === "window", lateral < -2 ? -1 : 1);
   }
 
+  private get rig(): RigState {
+    return this.run.rig;
+  }
+
+  private set rig(rig: RigState) {
+    this.run.rig = rig;
+  }
+
+  private get score(): ScoreState {
+    return this.run.score;
+  }
+
   private updatePlay(dt: number, input: ReturnType<Input["sample"]>): void {
     if (!this.yard) return;
     // In VR a hand is never perfectly straight, so steering alone does not start the clock.
     const steering = Math.abs(input.steer) > 0.05 && !this.vr.active;
     const movingInput = input.throttle > 0.05 || input.brake > 0.05 || steering || input.handbrake;
-    if (movingInput) this.score.started = true;
-    if (this.score.started) this.score.time += dt;
-
-    this.prevRig = { ...this.rig };
-    const next = integrateRig(
-      this.rig,
-      {
-        throttle: input.throttle,
-        brake: input.brake,
-        steer: input.steer,
-        handbrake: input.handbrake,
-        gearToggle: input.gearToggle,
-        wantReverse: input.wantReverse,
-        wantForward: input.wantForward,
-      },
-      dt,
-    );
-
-    if (rigCollides(next, this.yard.colliders)) {
-      this.rig = { ...this.prevRig, speed: 0, steer: next.steer, gear: next.gear };
-      this.collisionFlash = 0.45;
-      // Leaning on the same obstacle is one collision, not a new one every moment.
-      if (!this.hitAt) {
-        this.score.collisions += 1;
-        this.score.time += 3;
-        this.audio.collision();
-        this.vr.buzz(0.8, 180);
-      }
-      this.hitAt = { x: this.rig.x, z: this.rig.z };
-    } else {
-      this.distance += Math.abs(next.speed) * dt;
-      this.rig = next;
-      if (Math.abs(next.speed) > 0.05) this.tracks.stamp(this.rig);
-      if (this.hitAt && Math.hypot(next.x - this.hitAt.x, next.z - this.hitAt.z) > COLLISION_RELEASE) {
-        this.hitAt = null;
-      }
+    const from = this.rig;
+    const { hit, blocked, dock } = this.run.step(input, dt, movingInput);
+    if (hit) {
+      this.audio.collision();
+      this.vr.buzz(0.8, 180);
     }
-
+    if (blocked) this.collisionFlash = 0.45;
+    else {
+      this.distance += Math.hypot(this.rig.x - from.x, this.rig.z - from.z);
+      if (Math.abs(this.rig.speed) > 0.05) this.tracks.stamp(this.rig);
+    }
     this.collisionFlash = Math.max(0, this.collisionFlash - dt);
 
-    if (this.rig.speed > 0.35) {
-      if (this.score.lastMotion === "reverse") this.score.omtag += 1;
-      this.score.lastMotion = "forward";
-    } else if (this.rig.speed < -0.35) {
-      this.score.lastMotion = "reverse";
-    }
-
-    const dock = evaluateDock(this.rig, this.level.dock);
     updateDockZone(this.yard, dock);
-    if (dock.inside && dock.stopped) {
-      this.holdDock += dt;
-      if (this.holdDock > 0.55) this.completeLevel();
-    } else {
-      this.holdDock = 0;
-    }
+    if (this.run.finished) this.completeLevel();
 
     // Selecting the opposite gear while rolling brakes first, see integrateRig.
     const opposing = this.rig.gear === "D" ? this.rig.speed < -0.05 : this.rig.speed > 0.05;
@@ -974,15 +946,33 @@ export class Game {
     updateTruckVisual(this.truck, this.rig, this.distance, braking, dock, this.drivetrain.rpm);
   }
 
-  private showVrResult(stars: number): void {
+  private showVrResult(stars: number, note = ""): void {
     const { time, omtag, collisions } = this.score;
     const last = this.level.id >= LEVELS.length;
+    const run = this.run;
+    const rig = rankedRig(this.rigConfig);
+    const { name } = this.leaderboard;
+    // There is no keyboard in the headset, so the name has to have been written on the page before.
+    const save = rig && name && !note && run.recording() !== null;
     this.vr.openMenu({
       title: `I kaj!  ${starsLabel(stars)}`,
-      lines: [`Tid ${formatTime(time)} · Omtag ${omtag} · Kollisioner ${collisions}`],
+      lines: [`Tid ${formatTime(time)} · Omtag ${omtag} · Kollisioner ${collisions}`, ...(note ? [note] : [])],
       items: [
         { label: last ? "Till bana 1" : "Nästa bana", run: () => void this.startLevel(last ? 1 : this.level.id + 1) },
         { label: "Kör igen", run: () => void this.startLevel(this.level.id) },
+        ...(save
+          ? [
+              {
+                label: `Spara på topplistan som ${name}`,
+                run: () => {
+                  this.showVrResult(stars, "Sparar …");
+                  void this.leaderboard.saveInVr(run, rig).then((verdict) => {
+                    if (this.vr.active && this.phase === "complete" && this.run === run) this.showVrResult(stars, verdict);
+                  });
+                },
+              },
+            ]
+          : []),
         { label: "Banor", run: () => this.showMenu() },
         { label: "Avsluta VR", run: () => this.vr.exit() },
       ],
@@ -994,7 +984,7 @@ export class Game {
     this.flight = null;
     this.root.classList.remove("playing");
     this.root.classList.add("complete");
-    const stars = scoreStars(this.score.omtag, this.score.collisions, this.score.time, this.level.parTime);
+    const stars = this.run.stars;
     const best = saveBest(this.level.id, {
       time: this.score.time,
       omtag: this.score.omtag,
@@ -1026,6 +1016,7 @@ export class Game {
         void this.startLevel(next);
       });
       panel.querySelector("#btn-menu-live")?.addEventListener("click", () => this.showMenu());
+      this.leaderboard.mountResult(panel as HTMLElement, this.run, rankedRig(this.rigConfig));
     }
   }
 
@@ -1695,6 +1686,7 @@ function shellHtml(): string {
         <h1>Backa Lastbil 3D</h1>
         <p>Backa ekipaget till lastkajen. Använd sidospeglarna, håll koll på ledvinkeln och klara banan med så få omtag som möjligt.</p>
         <div id="level-list" class="level-list"></div>
+        <button id="btn-scores" class="editor-launch">Topplista</button>
         <button id="btn-vr" class="editor-launch" hidden>Kör i VR</button>
         <p id="vr-note" hidden></p>
         <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>

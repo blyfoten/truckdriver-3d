@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && vite build --config vite.server.config.js",
     "preview": "vite preview",
-    "verify": "tsx scripts/verify-spawn-articulation.ts && node scripts/verify-drive-pedals.mjs && node scripts/verify-mirror-sides.mjs && node scripts/verify-mirrors-and-gamepad.mjs && node scripts/verify-vr.mjs && tsx scripts/verify-throttle-gearing.ts && tsx scripts/verify-level-solvable.ts"
+    "verify": "tsx scripts/verify-spawn-articulation.ts && tsx scripts/verify-leaderboard.ts && node scripts/verify-drive-pedals.mjs && node scripts/verify-mirror-sides.mjs && node scripts/verify-mirrors-and-gamepad.mjs && node scripts/verify-vr.mjs && tsx scripts/verify-throttle-gearing.ts && tsx scripts/verify-level-solvable.ts",
+    "scores": "vite build --config vite.server.config.js && node server-dist/server.mjs",
+    "deploy": "mkdir -p data && npm run build && docker compose up -d && docker compose restart scores"
   },
   "dependencies": {
     "three": "^0.188.0"
