@@ -1507,8 +1507,10 @@ export class Game {
     const glassTopPx = topClearPx;
     const y = 1 - (2 * glassTopPx) / h - mh * 0.5;
 
-    // Equal inset on both axes so glass pixel aspect stays locked to RT / camera.
-    const glassInset = 0.88;
+    // Equal inset on both axes so glass pixel aspect stays locked to RT / camera. The opening in
+    // mirrorHousingTexture is 0.89 x 0.93: the glass reaches in under the frame on all four sides,
+    // but not so far that its corners stick out past the rounded outside.
+    const glassInset = 0.935;
     const glassScaleX = mw * glassInset;
     const glassScaleY = mh * glassInset;
     this.leftMirrorMesh.scale.set(-glassScaleX, glassScaleY, 1);
