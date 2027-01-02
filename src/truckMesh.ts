@@ -11,7 +11,7 @@ import {
   dollyTrailerFrontOverhang,
   hitchPosition,
 } from "./physics";
-import { weather } from "./surfaces";
+import { dust, weather } from "./surfaces";
 import { trailerSideTexture } from "./textures";
 import type { DockStatus, RigState, RigType } from "./types";
 import { loadRigConfig } from "./rigConfig";
@@ -199,7 +199,8 @@ function addWheelFender(
   includeMudflap = true,
 ): void {
   const arch = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius, radius, width, 16, 1, true, -Math.PI * 0.46, Math.PI * 0.92),
+    // Angle 0 points forwards and a quarter turn points up, once the cylinder lies on its side.
+    new THREE.CylinderGeometry(radius, radius, width, 16, 1, true, Math.PI * 0.04, Math.PI * 0.92),
     new THREE.MeshStandardMaterial({
       color: (fenderMat as THREE.MeshStandardMaterial).color,
       roughness: 0.72,
@@ -895,7 +896,8 @@ export function createTruckVisual(): TruckVisual {
 
   dolly.visible = rigType === "dolly";
   const clean = [cabInterior, ...frontWheels, ...rollingWheels, ...dollyWheels];
-  for (const part of [tractor, trailer, dolly]) weather(part, clean);
+  for (const part of [tractor, trailer, dolly]) weather(part, clean, 3.4, 0.6);
+  for (const part of [...frontWheels, ...rollingWheels, ...dollyWheels]) dust(part, 0.28);
 
   return {
     root,

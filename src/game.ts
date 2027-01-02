@@ -362,10 +362,10 @@ export class Game {
   private setupLights(): void {
     this.scene.background = new THREE.Color(0x12171d);
     this.scene.environment = createForestReflections(this.renderer);
-    this.scene.environmentIntensity = 1.5;
+    this.scene.environmentIntensity = 0.8;
     this.scene.add(this.sky, this.fallingLeaves.mesh);
     setupSun(this.sun, QUALITY[this.quality].shadowMap);
-    this.scene.add(this.sun, new THREE.HemisphereLight(0xd8d6dc, 0x8a5c3a, 0.35));
+    this.scene.add(this.sun, new THREE.HemisphereLight(0xd8d6dc, 0x8a5c3a, 0.12));
   }
 
   /** Change the graphics level. `rebuild` also plants the right number of trees and leaves. */

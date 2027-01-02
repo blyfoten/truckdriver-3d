@@ -98,9 +98,17 @@ const FRAGMENT_COLOR = /* glsl */ `
   float side = vSurfacePos.x + vSurfacePos.z;
   float n = fbm( vec2( side * 1.7, vSurfacePos.y * 2.3 ) );
   float streak = noise2( vec2( side * 9.0, vSurfacePos.y * 0.55 ) );
-  float dirt = clamp( low * low * ( 0.45 + n ) + ( n - 0.42 ) * 0.30 + ( streak - 0.55 ) * 0.22 * ( 0.35 + low ), 0.0, 1.0 ) * GRIME_AMOUNT;
+  float dirt = clamp( low * low * ( 0.45 + n ) + max( n - 0.42, 0.0 ) * 0.35 + max( streak - 0.5, 0.0 ) * 0.5 * ( 0.25 + low ), 0.0, 1.0 ) * GRIME_AMOUNT;
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.085, 0.064, 0.047 ), dirt );
   surfaceDirt = dirt;
+}
+#endif
+#ifdef DUST
+{
+  // Dry mud on parts that roll: fixed to the part, not to the ground.
+  float n = fbm( vSurfacePos.yz * 5.0 + vSurfacePos.x * 3.0 );
+  surfaceDirt = clamp( 0.35 + ( n - 0.4 ) * 1.6, 0.0, 1.0 ) * DUST;
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.11, 0.085, 0.063 ), surfaceDirt );
 }
 #endif
 #ifdef WALL
@@ -147,7 +155,7 @@ const FRAGMENT_COLOR = /* glsl */ `
 
 const FRAGMENT_ROUGH = /* glsl */ `
 #include <roughnessmap_fragment>
-#ifdef GRIME
+#if defined( GRIME ) || defined( DUST )
   roughnessFactor = mix( roughnessFactor, 0.92, surfaceDirt );
 #endif
 #ifdef ASPHALT
@@ -295,6 +303,13 @@ export function containerMaterial(color: number): THREE.MeshStandardMaterial {
     }),
     { BOX_UV: 1 / 2.6, GRIME: 1.5, GRIME_AMOUNT: 0.85 },
   );
+}
+
+/** An even coat of dry mud, for wheels. */
+export function dust(root: THREE.Object3D, amount: number): void {
+  root.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) surface(object.material, { DUST: amount });
+  });
 }
 
 /** Road dirt on the outside of a vehicle whose parts are placed in metres above the ground. */

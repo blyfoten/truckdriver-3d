@@ -58,6 +58,27 @@ ${chunk.tonemapping_fragment}`;
   );
 }
 
+/**
+ * The photo was taken under the trees, but the yard is a clearing: branches give way to open sky
+ * with thin clouds higher up. Puddles seen from above show this part.
+ */
+const OPEN_SKY = /* glsl */ `
+float skyHash( vec2 p ) { p = fract( p * vec2( 123.34, 456.21 ) ); p += dot( p, p + 45.32 ); return fract( p.x * p.y ); }
+float skyNoise( vec2 p ) {
+  vec2 i = floor( p ), f = fract( p ); f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( skyHash( i ), skyHash( i + vec2( 1, 0 ) ), f.x ), mix( skyHash( i + vec2( 0, 1 ) ), skyHash( i + vec2( 1, 1 ) ), f.x ), f.y );
+}
+vec3 openSky( vec3 c, vec3 dir ) {
+  vec2 p = dir.xz / ( max( dir.y, 0.0 ) + 0.25 );
+  p = mat2( 0.8, 0.6, -0.6, 0.8 ) * p * vec2( 1.5, 3.4 );
+  float cloud = skyNoise( p ) * 0.5 + skyNoise( p * 2.1 + 5.0 ) * 0.28 + skyNoise( p * 4.3 + 9.0 ) * 0.14 + skyNoise( p * 9.0 ) * 0.08;
+  vec3 sky = mix( vec3( 0.62, 0.66, 0.70 ), vec3( 0.20, 0.36, 0.60 ), smoothstep( 0.2, 0.95, dir.y ) );
+  sky = mix( sky, vec3( 0.95, 0.84, 0.74 ), smoothstep( 0.42, 0.78, cloud ) * 0.7 );
+  c = mix( c, max( c, sky ), smoothstep( 0.16, 0.28, dir.y ) );
+  return mix( c, sky, smoothstep( 0.22, 0.38, dir.y ) );
+}
+`;
+
 function skyMaterial(lighting: boolean): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     side: THREE.BackSide,
@@ -77,17 +98,19 @@ function skyMaterial(lighting: boolean): THREE.ShaderMaterial {
       uniform sampler2D view;
       varying vec3 vDir;
       ${MIST}
+      ${OPEN_SKY}
       void main() {
         vec3 dir = normalize( vDir );
         float u = ( atan( dir.z, dir.x ) + ${SKY_TURN.toFixed(5)} ) / 6.2831853 + 0.5;
         float v = acos( clamp( dir.y, -1.0, 1.0 ) ) / 3.1415927;
         ${
           lighting
-            ? "vec3 c = texture2D( view, vec2( u, 1.0 - v ) ).rgb; c *= vec3( 1.20, 0.98, 0.76 );"
+            ? "vec3 c = texture2D( view, vec2( u, 1.0 - v ) ).rgb; c *= vec3( 1.20, 0.98, 0.76 ); c = openSky( c, dir );"
             : `vec3 c = texture2D( view, vec2( u, 1.0 - min( v / ${PHOTO_CROP}, 0.999 ) ) ).rgb;
         // The photo is an ordinary picture: give the brightest parts back some of their strength.
         float peak = max( c.r, max( c.g, c.b ) );
         c *= vec3( 1.10, 0.97, 0.84 ) * ( 0.95 + 2.6 * pow( peak, 7.0 ) );
+        c = openSky( c, dir );
         c = mix( c, mistColor( dir ), 0.62 * exp( -max( dir.y, 0.0 ) * 6.5 ) );`
         }
         gl_FragColor = vec4( c, 1.0 );
