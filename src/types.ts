@@ -117,6 +117,8 @@ export interface BestRecord {
   time: number;
   omtag: number;
   stars: number;
+  /** Missing in records from before an omtag cost time. */
+  collisions?: number;
 }
 
 export interface DockStatus {

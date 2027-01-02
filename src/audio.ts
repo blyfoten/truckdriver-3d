@@ -1,6 +1,7 @@
 import engineCycles from "./assets/engine-v8-cycles.json";
 import engineRecordingUrl from "./assets/engine-v8.mp3";
 import engineWorkletUrl from "./engineWorklet.js?url&no-inline";
+import { Radio } from "./radio";
 
 const MASTER_GAIN = 0.55;
 
@@ -13,6 +14,7 @@ export interface EngineSoundState {
   /** Inside the cab the engine is muffled; outside it is brighter and louder. */
   inCab: boolean;
   playing: boolean;
+  radio: boolean;
 }
 
 export class GameAudio {
@@ -30,6 +32,7 @@ export class GameAudio {
   private wasBraking = false;
   private wasMoving = false;
   muted = false;
+  readonly radio = new Radio();
 
   constructor() {
     // The game loop stops in a hidden tab, so the engine would otherwise drone on.
@@ -49,6 +52,7 @@ export class GameAudio {
 
   async resume(): Promise<void> {
     if (!this.ctx) this.build();
+    if (!this.muted) this.radio.prime();
     if (this.ctx && this.ctx.state !== "running") await this.ctx.resume();
   }
 
@@ -69,6 +73,7 @@ export class GameAudio {
     this.roadGain.gain.setTargetAtTime(state.playing ? roll * 0.09 : 0, now, 0.1);
 
     this.updateAirBrakes(dt, state);
+    this.radio.update(dt, state.radio && !this.muted, state.inCab);
 
     if (state.reversing && state.playing && !this.muted) {
       this.beepTimer -= dt;
@@ -182,6 +187,7 @@ export class GameAudio {
     road.connect(roadFilter).connect(roadGain).connect(master);
     road.start();
 
+    this.radio.connect(ctx, master);
     this.ctx = ctx;
     this.master = master;
     this.engineGain = engineGain;

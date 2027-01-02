@@ -20,7 +20,13 @@ const PEDAL = 100;
 const HOLD = 0.55 * TICKS;
 /** Metres to move away from an obstacle before it can be hit anew. */
 const COLLISION_RELEASE = 0.4;
-const COLLISION_PENALTY = 3;
+/** Seconds added to the clock. */
+export const PENALTY = { omtag: 5, collision: 20 };
+
+export function penalties({ omtag, collisions }: { omtag: number; collisions: number }): number {
+  return omtag * PENALTY.omtag + collisions * PENALTY.collision;
+}
+
 /** Longer attempts can be finished, but not saved. */
 export const MAX_SECONDS = 600;
 const MAX_BYTES = 640 * 1024;
@@ -65,6 +71,11 @@ export class Run {
     this.level = level;
     this.colliders = buildLevelColliders(level);
     this.rig = createFittedRig(level, rigType);
+  }
+
+  /** Seconds at the wheel, without penalties. */
+  get driven(): number {
+    return this.ticks / TICKS;
   }
 
   get stars(): number {
@@ -133,7 +144,6 @@ export class Run {
       if (this.hitAt && Math.hypot(next.x - this.hitAt.x, next.z - this.hitAt.z) > COLLISION_RELEASE) this.hitAt = null;
     }
     if (score.started) this.ticks += ticks;
-    score.time = this.ticks / TICKS + score.collisions * COLLISION_PENALTY;
 
     if (this.rig.speed > 0.35) {
       if (score.lastMotion === "reverse") score.omtag += 1;
@@ -141,6 +151,7 @@ export class Run {
     } else if (this.rig.speed < -0.35) {
       score.lastMotion = "reverse";
     }
+    score.time = this.driven + penalties(score);
 
     const dock = evaluateDock(this.rig, this.level.dock);
     this.held = dock.inside && dock.stopped ? this.held + ticks : 0;

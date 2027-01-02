@@ -556,6 +556,9 @@ export function createInfotainmentBezelTexture(): { map: THREE.CanvasTexture; em
   return { map, emissiveMap };
 }
 
+/** What the radio plays, for the centre display; empty when it is off. */
+export const cabRadio = { title: "" };
+
 /**
  * Live dynamic CanvasTextures for:
  *  1) Driver display between the dials
@@ -742,7 +745,7 @@ export function createLiveCabDisplays(): LiveCabDisplays {
     nCtx.font = "700 20px 'Barlow Condensed', sans-serif";
     nCtx.textAlign = "left";
     nCtx.textBaseline = "middle";
-    nCtx.fillText("LASTKAJ ASSIST · 360°", 16, 21);
+    nCtx.fillText(cabRadio.title ? `♪ ${cabRadio.title}` : "LASTKAJ ASSIST · 360°", 16, 21);
     nCtx.textAlign = "right";
     nCtx.fillStyle = "#78e0a8";
     nCtx.fillText(rig.gear === "R" ? "BACKKAMERA" : "NAVIGERING", w - 16, 21);

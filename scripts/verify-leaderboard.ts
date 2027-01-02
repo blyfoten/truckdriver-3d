@@ -10,7 +10,7 @@ import { LEVELS } from "../src/levels";
 import { headingForward } from "../src/math";
 import { createRig, trailerRear, type DriveInput } from "../src/physics";
 import { PRESETS } from "../src/rigConfig";
-import { Run, rankedRig, usePreset, type Recording } from "../src/run";
+import { Run, penalties, rankedRig, usePreset, type Recording } from "../src/run";
 import type { LevelDef } from "../src/types";
 // @ts-expect-error plain JavaScript
 import { cleanName, createApp } from "../server/server.js";
@@ -76,6 +76,19 @@ for (const preset of PRESETS) {
   check(`${preset.id}: random driving replays exactly`, same && hits > 5 && turns > 5, `${hits} collisions, ${turns} omtag`);
 }
 
+// --- Penalties ---
+{
+  const run = new Run(LEVELS[0], usePreset("dolly")!);
+  let ok = true;
+  for (let i = 0; i < 6000; i++) {
+    const back = Math.floor(i / 240) % 2 === 0;
+    run.step({ ...still, throttle: 1, wantReverse: back, wantForward: !back }, 1 / 60, true);
+    const { time, omtag, collisions } = run.score;
+    ok &&= Math.abs(time - run.driven - omtag * 5 - collisions * 20) < 1e-9;
+  }
+  check("5 s per omtag and 20 s per collision, at once", ok && run.score.omtag > 2 && run.score.collisions > 0, JSON.stringify(run.score));
+}
+
 const good = reverseIn(1);
 const tiny = reverseIn(1, "dolly", 0.2);
 const moved = reverseIn(1, "dolly", 0.2, 1e-10);
@@ -114,6 +127,19 @@ check("a worse time changes nothing", !answer.data.improved && answer.data.best 
 const semi = reverseIn(1, "standard");
 answer = await send(entry(semi, "Anna", { rig: "standard" }));
 check("each rig has its own list", semi.finished && answer.data.boards["1-standard"].length === 1 && answer.data.boards["1-dolly"].length === 2);
+
+// Entries from before the penalties changed: 3 s per collision in the time, nothing for omtag.
+const now = readFileSync(file, "utf8");
+writeFileSync(file, JSON.stringify({ "1-dolly": [{ name: "Gammal", time: 2, omtag: 3, collisions: 0, stars: 2 }, { name: "Krock", time: 13, omtag: 1, collisions: 1, stars: 2 }, { name: "Ren", time: 9, omtag: 0, collisions: 0, stars: 3 }] }));
+answer = await send(entry(slow, "Ny"));
+const list = answer.data.boards["1-dolly"].map((item: any) => `${item.name} ${item.time}`).join();
+check("old entries get the new penalties", list.endsWith("Ren 9,Gammal 17,Krock 35") && list.startsWith("Ny"), list);
+const kept = JSON.parse(readFileSync(file, "utf8"))["1-dolly"].find((item: any) => item.name === "Krock");
+check("... only once", kept.driven === 10 && kept.time === kept.driven + penalties(kept) && (await send(entry(slow, "Ny"))).data.boards["1-dolly"][3].time === 35);
+for (const name of ["A", "B", "C"]) answer = await send(entry(slow, name));
+check("shows five per list, keeps the rest", answer.data.boards["1-dolly"].length === 5 && JSON.parse(readFileSync(file, "utf8"))["1-dolly"].length === 7);
+check("each entry tells omtag and collisions", answer.data.boards["1-dolly"].every((item: any) => Number.isInteger(item.omtag) && Number.isInteger(item.collisions)));
+writeFileSync(file, now);
 
 const recording = good.recording()!;
 const bytes = Buffer.from(recording.frames, "base64");

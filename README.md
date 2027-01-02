@@ -24,6 +24,7 @@ npm run preview
 - `Q`/`E`: titta åt sidan i hytten, rotera vyn ovanifrån
 - Ovanifrån: dra för att rotera och luta, scrolla eller nyp för att zooma, dubbelklicka för att återställa
 - `Space`: broms
+- `N`: radion av och på
 - `R`: starta om banan
 
 Under **Redigera ekipage** kan du ändra axelavstånd, kopplingspunkt, släplängd, bakre överhäng och max styrvinkel.

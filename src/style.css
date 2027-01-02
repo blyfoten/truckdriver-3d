@@ -52,7 +52,7 @@ canvas#view { display: block; width: 100%; height: 100%; touch-action: none; }
   transform: translateX(-50%);
   width: min(740px, calc(100% - 24px));
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) auto minmax(0, 1.25fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 330px);
   gap: 10px;
   align-items: center;
   padding: 7px 12px;
@@ -488,6 +488,11 @@ h1 { font-size: 48px; }
   h1 { font-size: 28px; }
 }
 
+/* The smallest phones sideways: all buttons still on one row. */
+@media (max-height: 520px) and (max-width: 640px) {
+  .hud-actions button { padding: 6px 4px; font-size: 10px; }
+}
+
 /* Tall / portrait phones: compact two-row header, not a full-bleed three-block stack. */
 @media (max-width: 900px) and (min-height: 521px) {
   .hud-top {
@@ -573,12 +578,12 @@ h1 { font-size: 48px; }
 .scores-status:empty { display: none; }
 .scores-empty, .scores-note { color: var(--muted); font-size: 14px; line-height: 1.45; }
 .scores { width: 100%; margin-top: 10px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.scores th { padding: 2px 6px; color: var(--muted); font-size: 12px; font-weight: 400; text-align: left; }
+.scores th:nth-child(n + 3), .scores td:nth-child(n + 3) { text-align: right; }
 .scores td { padding: 5px 6px; border-top: 1px solid var(--line); }
 .scores tr:first-child td { border-top: 0; }
 .scores td:first-child { width: 2em; color: var(--muted); }
 .scores td:nth-child(2) { overflow-wrap: anywhere; }
-.scores td:nth-child(3) { color: var(--amber); white-space: nowrap; font-size: 12px; }
-.scores td:last-child { text-align: right; }
 .scores .mine td { background: rgba(232, 170, 60, 0.16); }
 .scores-dialog {
   width: min(460px, calc(100% - 24px));

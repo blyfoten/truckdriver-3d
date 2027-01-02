@@ -20,7 +20,9 @@ import {
   trailerRear,
 } from "./physics";
 import { Leaderboard } from "./leaderboard";
-import { Run, rankedRig } from "./run";
+import { cabRadio } from "./cabTextures";
+import { Radio } from "./radio";
+import { PENALTY, Run, rankedRig } from "./run";
 import {
   loadBest,
   loadBirdView,
@@ -434,6 +436,9 @@ export class Game {
         this.setQuality(this.qualityChoice === "auto" ? guessQuality() : this.qualityChoice, true);
       });
     }
+    this.root.querySelector("#btn-radio")?.addEventListener("click", () => {
+      this.input.radioPressed = true;
+    });
     this.root.querySelector("#btn-mute")?.addEventListener("click", () => {
       this.input.mutePressed = true;
     });
@@ -565,6 +570,13 @@ export class Game {
       items: [
         { label: "Fortsätt", run: () => this.vr.closeMenu() },
         { label: "Omstart", run: () => void this.startLevel(this.level.id) },
+        {
+          label: this.audio.radio.on ? "Stäng av radion" : "Sätt på radion",
+          run: () => {
+            this.audio.radio.switch(!this.audio.radio.on);
+            this.showVrPause();
+          },
+        },
         { label: "Banor", run: () => this.showMenu() },
         { label: "Avsluta VR", run: () => this.vr.exit() },
       ],
@@ -576,7 +588,7 @@ export class Game {
     const warnAt = this.rig.rigType === "dolly" ? JACKKNIFE_WARN : semiArticulationWarn();
     const dock = evaluateDock(this.rig, this.level.dock);
     const { time, omtag, collisions } = this.score;
-    if (this.collisionFlash > 0) this.vr.setStatus("Kollision · +3 s", true);
+    if (this.collisionFlash > 0) this.vr.setStatus(`Kollision · +${PENALTY.collision} s`, true);
     else if (dock.inside) this.vr.setStatus("I läge – håll still", false);
     else if (art > warnAt) this.vr.setStatus("Ledvinkel hög", true);
     else {
@@ -803,6 +815,8 @@ export class Game {
       saveMute(this.muted);
     }
 
+    if (input.radioToggle) this.audio.radio.switch(!this.audio.radio.on);
+
     // A phone held upright shows "turn your phone" instead; the level waits behind it.
     const upright =
       this.phase === "playing" && IS_PHONE && window.innerHeight > window.innerWidth && !this.vr.active;
@@ -840,7 +854,7 @@ export class Game {
         ? `Handkontroll: LS styr · RT gas · LT broms/back · B/LB växel · A handbroms · RS ${bird ? "rotera vy" : "titta"} · Y kamera · Select omstart`
         : bird
           ? "W/S gas · A/D styr · C kamera · Dra: rotera · Scroll: zooma · Dubbelklick: återställ · R omstart"
-          : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds",
+          : "W/S gas · A/D styr · C kamera · Q/E titta · Space broms · N radio · R omstart · Handkontroll stöds",
     );
 
     this.updateCameras(dt, input.look);
@@ -866,6 +880,7 @@ export class Game {
       braking: this.braking,
       inCab: this.insideCab(),
       playing: this.phase === "playing",
+      radio: this.phase === "playing" || this.phase === "complete",
     });
   }
 
@@ -988,12 +1003,18 @@ export class Game {
     const best = saveBest(this.level.id, {
       time: this.score.time,
       omtag: this.score.omtag,
+      collisions: this.score.collisions,
       stars,
     });
     this.audio.success();
     if (this.vr.active) this.showVrResult(stars);
     const panel = this.root.querySelector("#complete-panel");
     if (panel) {
+      const { omtag, collisions } = this.score;
+      const added = [
+        omtag ? `${omtag * PENALTY.omtag} s för omtag` : "",
+        collisions ? `${collisions * PENALTY.collision} s för kollisioner` : "",
+      ].filter(Boolean);
       panel.innerHTML = `
         <p class="eyebrow">Lastkaj ${this.level.dock.bay}</p>
         <h2>${this.level.name}</h2>
@@ -1003,6 +1024,7 @@ export class Game {
           <div><dt>Omtag</dt><dd>${this.score.omtag}</dd></div>
           <div><dt>Kollisioner</dt><dd>${this.score.collisions}</dd></div>
         </dl>
+        ${added.length ? `<p class="best">Körtid ${formatTime(this.run.driven)} + ${added.join(" + ")}</p>` : ""}
         <p class="best">Personbästa: ${formatTime(best.time)} · ${best.omtag} omtag</p>
         <div class="complete-actions">
           <button id="btn-again-live">Kör igen</button>
@@ -1568,6 +1590,8 @@ export class Game {
     setText("#hud-art", `${artDeg.toFixed(0)}°`);
     setText("#hud-cam", this.cameraMode === "cab" ? "Hyttvy" : "Ovanifrån");
     setText("#btn-mute", this.muted ? "Ljud av" : "Ljud på");
+    setText("#btn-radio", this.audio.radio.on ? "Radio på" : "Radio av");
+    cabRadio.title = this.audio.radio.playing ? Radio.title : "";
     const warn = this.root.querySelector("#hud-warn");
     if (warn) {
       warn.textContent = jackHard ? "Saxningsgräns" : jack ? "Ledvinkel hög" : "";
@@ -1632,6 +1656,7 @@ function shellHtml(): string {
           <button id="btn-gear" class="wide-only">Växel</button>
           <button id="btn-restart">Omstart</button>
           <button id="btn-mute">Ljud på</button>
+          <button id="btn-radio">Radio på</button>
           <button id="btn-editor">Ekipage</button>
           <button id="btn-menu" class="ghost">Banor</button>
         </div>
@@ -1679,7 +1704,7 @@ function shellHtml(): string {
         <button id="btn-rotate-menu" class="ghost">Banor</button>
       </div>
     </div>
-    <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · R omstart · Handkontroll stöds</p>
+    <p class="hint">W/S gas · A/D styr · C kamera · Q/E titta · Space broms · N radio · R omstart · Handkontroll stöds</p>
     <section class="menu-screen">
       <div class="menu-card">
         <p class="eyebrow">Industrigård · Sverige</p>
@@ -1698,7 +1723,7 @@ function shellHtml(): string {
             <option value="low">Låg</option>
           </select>
         </label>
-        <p class="credits">Foton av skog, asfalt och betong: <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a>, CC0. Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat.</p>
+        <p class="credits">Foton av skog, asfalt och betong: <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a>, CC0. Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat. Radio: ”One Clean Line”, gjord med Suno.</p>
       </div>
     </section>
     <section class="editor-screen">

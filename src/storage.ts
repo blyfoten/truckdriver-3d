@@ -1,3 +1,4 @@
+import { PENALTY } from "./run";
 import type { BestRecord, BirdView, CameraMode } from "./types";
 
 /** "best2": the level layouts changed, so records from the old layouts are not comparable. */
@@ -9,22 +10,19 @@ export function loadBest(levelId: number): BestRecord | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as BestRecord;
     if (typeof parsed.time !== "number") return null;
+    // Saved before an omtag cost time: add it, so that the record can be compared and beaten.
+    if (parsed.collisions === undefined) parsed.time += parsed.omtag * PENALTY.omtag;
     return parsed;
   } catch {
     return null;
   }
 }
 
+/** Keeps the fastest run, and the most stars ever. */
 export function saveBest(levelId: number, record: BestRecord): BestRecord {
   const prev = loadBest(levelId);
-  const next: BestRecord = prev
-    ? {
-        time: Math.min(prev.time, record.time),
-        omtag: Math.min(prev.omtag, record.omtag),
-        stars: Math.max(prev.stars, record.stars),
-      }
-    : record;
-  localStorage.setItem(PREFIX + levelId, JSON.stringify(next));
+  const next = { ...(prev && prev.time <= record.time ? prev : record), stars: Math.max(prev?.stars ?? 0, record.stars) };
+  localStorage.setItem(PREFIX + levelId, JSON.stringify({ ...next, collisions: next.collisions ?? 0 }));
   return next;
 }
 

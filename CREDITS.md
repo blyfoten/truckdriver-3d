@@ -11,6 +11,10 @@ Licence: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) — att
 `src/assets/engine-v8-cycles.json` marks each engine cycle in that excerpt as
 `[start s, duration s, rms]`.
 
+## Radio
+
+`src/assets/radio-one-clean-line.mp3` is "One Clean Line", made with Suno by the owner of this game.
+
 ## Photos and light
 
 Everything in `src/assets/world/` is made from scans by [Poly Haven](https://polyhaven.com),

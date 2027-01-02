@@ -1,6 +1,5 @@
 import { LEVELS } from "./levels";
-import { starsLabel } from "./math";
-import { RANKED_RIGS, type Run } from "./run";
+import { PENALTY, RANKED_RIGS, type Run } from "./run";
 
 /** Fingerprint of the driving rules, set by the build; see server/rules.js. */
 declare const __RULES__: string;
@@ -113,15 +112,17 @@ export class Leaderboard {
     return rank ? `Sparat! Du ligger på plats ${rank}.` : "Sparat, men tiden räckte inte till topp 100.";
   }
 
-  private table(board: string, count: number): HTMLElement {
+  private table(board: string): HTMLElement {
     const list = this.boards?.[board] ?? [];
     if (!list.length) return el("p", "scores-empty", "Ingen tid sparad ännu. Bli först!");
     const table = el("table", "scores");
-    list.slice(0, count).forEach((entry, i) => {
-      const row = table.insertRow();
+    const head = table.createTHead().insertRow();
+    for (const text of ["", "Namn", "Omtag", "Koll.", "Tid"]) head.append(el("th", "", text));
+    const body = table.createTBody();
+    list.forEach((entry, i) => {
+      const row = body.insertRow();
       if (this.mine?.board === board && this.mine.rank === i + 1) row.className = "mine";
-      for (const text of [`${i + 1}`, entry.name, starsLabel(entry.stars), exactTime(entry.time)]) row.insertCell().textContent = text;
-      row.title = `${entry.omtag} omtag, ${entry.collisions} kollisioner`;
+      for (const text of [`${i + 1}`, entry.name, `${entry.omtag}`, `${entry.collisions}`, exactTime(entry.time)]) row.insertCell().textContent = text;
     });
     return table;
   }
@@ -154,7 +155,7 @@ export class Leaderboard {
     status.setAttribute("role", "status");
     const lists = el("div");
     section.append(form, status, lists);
-    const show = (): void => lists.replaceChildren(this.table(board, 5));
+    const show = (): void => lists.replaceChildren(this.table(board));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!name.value.trim()) {
@@ -212,8 +213,8 @@ export class Leaderboard {
       tabs(LEVELS.map((item) => ({ value: item.id, label: `Bana ${item.id}` })), this.level, (value) => (this.level = value)),
       tabs(RANKED_RIGS.map((item) => ({ value: item.id, label: item.name })), this.rig, (value) => (this.rig = value)),
       el("p", "scores-level", LEVELS.find((item) => item.id === this.level)?.name),
-      problem ? el("p", "scores-empty", problem) : this.boards ? this.table(`${this.level}-${this.rig}`, 10) : el("p", "scores-empty", "Hämtar …"),
-      el("p", "scores-note", "Varje kollision lägger till 3 sekunder."),
+      problem ? el("p", "scores-empty", problem) : this.boards ? this.table(`${this.level}-${this.rig}`) : el("p", "scores-empty", "Hämtar …"),
+      el("p", "scores-note", `I tiden ingår ${PENALTY.omtag} sekunder per omtag och ${PENALTY.collision} sekunder per kollision.`),
       close,
     );
     this.dialog.replaceChildren(card);

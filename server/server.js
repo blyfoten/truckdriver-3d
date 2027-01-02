@@ -5,12 +5,14 @@ import { createServer } from "node:http";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { LEVELS } from "../src/levels.ts";
-import { MAX_SECONDS, RANKED_RIGS, Run, usePreset } from "../src/run.ts";
+import { MAX_SECONDS, RANKED_RIGS, Run, penalties, usePreset } from "../src/run.ts";
 
 const KEEP = 100;
-const SHOW = 10;
+const SHOW = 5;
 const MAX_BODY = 1000 * 1024; // the reverse proxy stops at 1 MB
 const PER_MINUTE = 10; // entries from one address
+
+const round = (seconds) => Math.round(seconds * 1000) / 1000;
 
 export function cleanName(name) {
   if (typeof name !== "string") return "";
@@ -30,10 +32,19 @@ export function createApp({ dataDir, rules, levels = LEVELS }) {
   const boards = levels.flatMap((level) => RANKED_RIGS.map((rig) => `${level.id}-${rig.id}`));
   const empty = () => Object.fromEntries(boards.map((board) => [board, []]));
 
+  // The time follows from what was driven, so changed penalties apply to saved entries as well.
+  // The first entries were saved without `driven`, with 3 seconds per collision in the time.
+  function timed(entry) {
+    const driven = entry.driven ?? round(entry.time - entry.collisions * 3);
+    return { ...entry, driven, time: round(driven + penalties(entry)) };
+  }
+
   // Read on every request, so removing an entry by hand takes effect at once.
   function load() {
     try {
-      return { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) };
+      const scores = { ...empty(), ...JSON.parse(readFileSync(file, "utf8")) };
+      for (const board of boards) scores[board] = scores[board].map(timed).sort((a, b) => a.time - b.time);
+      return scores;
     } catch (error) {
       if (error.code === "ENOENT") return empty();
       throw error; // a damaged file must not be silently replaced by an empty one
@@ -78,8 +89,9 @@ export function createApp({ dataDir, rules, levels = LEVELS }) {
     if (!run.finished) throw new Refused(422, "unfinished");
 
     const { omtag, collisions } = run.score;
-    const time = Math.round(run.score.time * 1000) / 1000;
-    if (time - collisions * 3 > MAX_SECONDS) throw new Refused(400, "long");
+    const driven = round(run.driven);
+    const time = round(driven + penalties(run.score));
+    if (driven > MAX_SECONDS) throw new Refused(400, "long");
     const board = `${level.id}-${entry.rig}`;
     const scores = load();
     const key = name.toLowerCase();
@@ -87,7 +99,7 @@ export function createApp({ dataDir, rules, levels = LEVELS }) {
     const improved = !old || time < old.time;
     if (improved) {
       // Best time per name; on equal times the earlier one stays ahead.
-      scores[board] = [...scores[board].filter((item) => item !== old), { name, time, omtag, collisions, stars: run.stars, date: new Date().toISOString() }]
+      scores[board] = [...scores[board].filter((item) => item !== old), { name, time, driven, omtag, collisions, stars: run.stars, date: new Date().toISOString() }]
         .sort((a, b) => a.time - b.time)
         .slice(0, KEEP);
       save(scores);

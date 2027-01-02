@@ -12,6 +12,7 @@ export interface InputState {
   wantReverse: boolean;
   wantForward: boolean;
   muteToggle: boolean;
+  radioToggle: boolean;
   gamepadConnected: boolean;
 }
 
@@ -94,6 +95,7 @@ export class Input {
     wantReverse: false,
     wantForward: false,
     muteToggle: false,
+    radioToggle: false,
     gamepadConnected: false,
   };
 
@@ -115,6 +117,7 @@ export class Input {
   restartPressed = false;
   gearPressed = false;
   mutePressed = false;
+  radioPressed = false;
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener("keydown", this.onKeyDown);
@@ -238,6 +241,7 @@ export class Input {
     this.state.wantReverse = wantReverse;
     this.state.wantForward = wantForward;
     this.state.muteToggle = muteToggle;
+    this.state.radioToggle = this.consume("radioPressed");
     this.state.gamepadConnected = connected;
 
     // Stay where the drag left the view; swing back only once the pointer is released.
@@ -245,7 +249,7 @@ export class Input {
     return this.state;
   }
 
-  private consume(flag: "cameraPressed" | "restartPressed" | "gearPressed" | "mutePressed"): boolean {
+  private consume(flag: "cameraPressed" | "restartPressed" | "gearPressed" | "mutePressed" | "radioPressed"): boolean {
     const value = this[flag];
     this[flag] = false;
     return value;
@@ -260,6 +264,7 @@ export class Input {
     if (event.code === "KeyR" && !event.repeat) this.restartPressed = true;
     if (event.code === "KeyG" && !event.repeat) this.gearPressed = true;
     if (event.code === "KeyM" && !event.repeat) this.mutePressed = true;
+    if (event.code === "KeyN" && !event.repeat) this.radioPressed = true;
   };
 
   private onKeyUp = (event: KeyboardEvent): void => {
