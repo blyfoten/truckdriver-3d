@@ -11,6 +11,7 @@ export const surfaceUniforms = {
   /** minX, minZ, maxX, maxZ of the yard, where leaves gather along the walls. */
   yard: { value: new THREE.Vector4(-26, -34, 26, 28) },
   leafGround: { value: null as THREE.Texture | null },
+  concrete: { value: null as THREE.Texture | null },
 };
 
 const NOISE = /* glsl */ `
@@ -32,6 +33,15 @@ vSurfacePos = position;
 #ifdef GRIME
   // Height above the ground also before the parts of a vehicle have been joined.
   vSurfacePos.y = ( modelMatrix * vec4( position, 1.0 ) ).y;
+#endif
+#ifdef SPRAY
+{
+  // Lies on a wall: the concrete photo has to fall in the same place as on the wall itself.
+  vec3 onWall = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+  vSurfacePos = onWall;
+  vec3 out_ = abs( mat3( modelMatrix ) * normal );
+  vNormalMapUv = vec2( out_.x > out_.z ? onWall.z : onWall.x, onWall.y ) * SPRAY;
+}
 #endif
 #ifdef BOX_UV
 {
@@ -69,6 +79,9 @@ const VERTEX_MOVE = /* glsl */ `
 
 const FRAGMENT_HEAD = /* glsl */ `
 varying vec3 vSurfacePos;
+#ifdef SPRAY
+  uniform sampler2D concrete;
+#endif
 #ifdef ASPHALT
   varying vec4 vReflectPos;
   uniform sampler2D reflection;
@@ -109,6 +122,23 @@ const FRAGMENT_COLOR = /* glsl */ `
   float n = fbm( vSurfacePos.yz * 5.0 + vSurfacePos.x * 3.0 );
   surfaceDirt = clamp( 0.35 + ( n - 0.4 ) * 1.6, 0.0, 1.0 ) * DUST;
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.11, 0.085, 0.063 ), surfaceDirt );
+}
+#endif
+#ifdef SPRAY
+{
+  // Comes premultiplied and undecoded, so that its soft edges mix cleanly.
+  diffuseColor.rgb = sRGBTransferEOTF( vec4( min( diffuseColor.rgb / max( diffuseColor.a, 0.004 ), 1.0 ), 1.0 ) ).rgb;
+  // Paint skips the pores and lies thin on the rough; where it is thick it covers nearly all.
+  float here = dot( texture2D( concrete, vNormalMapUv ).rgb, vec3( 0.333 ) );
+  float about = dot( texture2D( concrete, vNormalMapUv, 5.0 ).rgb, vec3( 0.333 ) );
+  float grain = here / max( about, 0.01 ) - 1.0;
+  float worn = fbm( vSurfacePos.xy * 2.3 + vSurfacePos.z * 2.1 );
+  float fine = noise2( vec2( vSurfacePos.x + vSurfacePos.z, vSurfacePos.y ) * 95.0 );
+  float cover = diffuseColor.a;
+  cover -= ( 1.0 - cover * 0.72 ) * clamp( 0.16 + ( fine - 0.5 ) * 0.7 - grain * 1.6, 0.0, 1.0 ) * step( 0.004, cover );
+  cover *= 1.0 - smoothstep( 0.56, 0.86, worn + ( fine - 0.5 ) * 0.22 - grain * 0.7 ) * 0.6;
+  diffuseColor.a = clamp( cover, 0.0, 0.97 );
+  diffuseColor.rgb *= clamp( 1.0 + grain * 1.5, 0.35, 1.35 ) * 0.86;
 }
 #endif
 #ifdef WALL
@@ -215,6 +245,7 @@ function patch(shader: THREE.WebGLProgramParametersWithUniforms): void {
     reflectionOn: surfaceUniforms.reflectionOn,
     yard: surfaceUniforms.yard,
     leafGround: surfaceUniforms.leafGround,
+    concrete: surfaceUniforms.concrete,
   });
   shader.vertexShader = shader.vertexShader
     .replace(

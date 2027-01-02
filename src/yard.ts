@@ -5,7 +5,8 @@ import { buildForest, buildLeaves } from "./forest";
 import { photo } from "./photos";
 import type { QualitySettings } from "./quality";
 import { asphaltMaterial, concreteMaterial, containerMaterial, sheetMaterial, surface, surfaceUniforms, weather } from "./surfaces";
-import { baySignTexture, graffitiTexture, stripeTexture } from "./textures";
+import { graffitiMaterials } from "./graffiti";
+import { baySignTexture, stripeTexture } from "./textures";
 import { createParkedTrailerMesh, disposeMaterial } from "./truckMesh";
 import { buildLevelColliders, warehouseFacade } from "./levelColliders";
 import type { DockStatus, LevelDef, Obstacle } from "./types";
@@ -68,18 +69,7 @@ export function buildYard(level: LevelDef, quality: QualitySettings): YardBuild 
   const concrete = concreteMaterial();
   const wallPlainMat = concreteMaterial(0xdcdcdc, true);
   const wallCapMat = concreteMaterial(0xcfcfcf, true);
-  const graffiti = (["graffitiA", "graffitiB"] as const).map(
-    (variant) =>
-      new THREE.MeshStandardMaterial({
-        map: graffitiTexture(variant),
-        transparent: true,
-        opacity: 0.9,
-        depthWrite: false,
-        roughness: 0.8,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-      }),
-  );
+  const graffiti = graffitiMaterials(quality.post);
   // Falu red, as on any Swedish building that wants to be seen against a forest.
   const warehouseMat = sheetMaterial(0x8e3a2a);
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x242a32, roughness: 0.65, metalness: 0.15 });
@@ -242,9 +232,10 @@ function buildConcreteWallMesh(
     group.add(seg);
     // Street art on some panels, on both sides of the wall.
     const hash = (wallIdx * 7 + i * 3) % 5;
-    const art = hash === 1 ? graffiti[0] : hash === 3 ? graffiti[1] : null;
-    if (art && h > 1.5) {
+    const motif = [2, 0, -1, 1, -1][hash];
+    if (motif >= 0 && h > 1.5) {
       for (const side of [-1, 1]) {
+        const art = graffiti[side > 0 ? motif : (motif + 1) % graffiti.length];
         const sheet = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(segLen - 0.6, h * 2.6), h - 0.5), art);
         const off = side * (thick * 0.5 + 0.012);
         sheet.position.set(alongX ? pos : off, h * 0.5 + 0.1, alongX ? off : pos);
