@@ -1,11 +1,14 @@
-/** How much the graphics may cost. "high" adds the image pipeline in post.ts and reflecting puddles. */
+/** How much the graphics may cost. "high" adds the whole image pipeline in post.ts. */
 export type Quality = "high" | "medium" | "low";
 
 export interface QualitySettings {
   /** Ambient occlusion, bloom, sun shafts and depth of field. */
   post: boolean;
   ambientOcclusion: boolean;
-  reflections: boolean;
+  /** Sharpness of what puddles mirror, as a share of the picture's. */
+  reflections: number;
+  /** Draw the mirrored world every n:th frame. */
+  reflectionEvery: number;
   shadowMap: number;
   maxPixelRatio: number;
   /** Share of the screen's own sharpness that is drawn. */
@@ -19,9 +22,9 @@ export interface QualitySettings {
 }
 
 export const QUALITY: Record<Quality, QualitySettings> = {
-  high: { post: true, ambientOcclusion: true, reflections: true, shadowMap: 4096, maxPixelRatio: 2, sharpness: 1, mirrorsTakeTurns: false, maxTexture: 8192, trees: 1, leaves: 1 },
-  medium: { post: true, ambientOcclusion: false, reflections: false, shadowMap: 2048, maxPixelRatio: 1.25, sharpness: 1, mirrorsTakeTurns: true, maxTexture: 8192, trees: 0.8, leaves: 0.6 },
-  low: { post: false, ambientOcclusion: false, reflections: false, shadowMap: 1536, maxPixelRatio: 2, sharpness: 0.85, mirrorsTakeTurns: true, maxTexture: 1024, trees: 0.42, leaves: 0.35 },
+  high: { post: true, ambientOcclusion: true, reflections: 0.5, reflectionEvery: 1, shadowMap: 4096, maxPixelRatio: 2, sharpness: 1, mirrorsTakeTurns: false, maxTexture: 8192, trees: 1, leaves: 1 },
+  medium: { post: true, ambientOcclusion: false, reflections: 0.4, reflectionEvery: 2, shadowMap: 2048, maxPixelRatio: 1.25, sharpness: 1, mirrorsTakeTurns: true, maxTexture: 8192, trees: 0.8, leaves: 0.6 },
+  low: { post: false, ambientOcclusion: false, reflections: 0.3, reflectionEvery: 3, shadowMap: 1536, maxPixelRatio: 2, sharpness: 0.85, mirrorsTakeTurns: true, maxTexture: 1024, trees: 0.42, leaves: 0.35 },
 };
 
 const KEY = "backa-lastbil-3d:quality";

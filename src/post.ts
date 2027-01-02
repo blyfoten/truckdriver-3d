@@ -320,11 +320,24 @@ export class GroundReflection {
   private readonly camera = new THREE.PerspectiveCamera();
   private readonly look = new THREE.Vector3();
   private readonly size = new THREE.Vector2();
+  private readonly seenFrom = new THREE.Vector3(Infinity, 0, 0);
+  private age = 0;
 
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, from: THREE.PerspectiveCamera): void {
+  /**
+   * Whether the last picture can be used once more. It is looked up with the camera it was drawn
+   * with, so a small movement does not show; a cut or a fast flight does.
+   */
+  stillGood(from: THREE.PerspectiveCamera, every: number): boolean {
+    this.age += 1;
+    return this.age < every && this.seenFrom.distanceToSquared(from.position) < 0.25;
+  }
+
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, from: THREE.PerspectiveCamera, scale: number): void {
+    this.age = 0;
+    this.seenFrom.copy(from.position);
     renderer.getDrawingBufferSize(this.size);
-    const w = Math.ceil(this.size.x / 2);
-    const h = Math.ceil(this.size.y / 2);
+    const w = Math.ceil(this.size.x * scale);
+    const h = Math.ceil(this.size.y * scale);
     if (this.target.width !== w || this.target.height !== h) this.target.setSize(w, h);
     const eye = new THREE.Vector3().setFromMatrixPosition(from.matrixWorld);
     const e = from.matrixWorld.elements;

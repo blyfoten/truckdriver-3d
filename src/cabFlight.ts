@@ -65,7 +65,8 @@ export class CabFlight {
     const e = THREE.MathUtils.smootherstep(this.progress, 0, 1);
     const near = 2;
     const distance = near * ((length / near + 1) ** (1 - e) - 1);
-    const p = curve.getPointAt(Math.min(1, distance / length));
+    // Rounding can put the last step a hair outside the curve, which has no points there.
+    const p = curve.getPointAt(THREE.MathUtils.clamp(distance / length, 0, 1));
     this.inside = this.route === "window" ? Math.abs(p.x) < GLASS_X : p.y < 3 && p.z < windshieldZ - (p.y - 2.46) * 0.18;
     cam.position.copy(tractor.localToWorld(p));
 

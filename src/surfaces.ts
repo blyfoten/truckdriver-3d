@@ -193,9 +193,14 @@ const FRAGMENT_OUT = /* glsl */ `
 #ifdef ASPHALT
 if ( reflectionOn > 0.5 && surfaceWet > 0.01 ) {
   vec2 ripple = normal.xy * 0.0 + ( vec2( noise2( vSurfacePos.xz * 3.1 + surfaceTime * 0.35 ), noise2( vSurfacePos.zx * 3.7 - surfaceTime * 0.3 ) ) - 0.5 ) * 0.0022;
-  vec3 mirrored = texture2D( reflection, vReflectPos.xy / vReflectPos.w + ripple ).rgb;
+  vec2 seen = vReflectPos.xy / vReflectPos.w + ripple;
+  // The mirrored picture is smaller than the screen: four samples hide its pixels.
+  vec2 px = 0.75 / vec2( textureSize( reflection, 0 ) );
+  vec3 mirrored = 0.25 * ( texture2D( reflection, seen + px ).rgb + texture2D( reflection, seen - px ).rgb
+    + texture2D( reflection, seen + vec2( px.x, -px.y ) ).rgb + texture2D( reflection, seen + vec2( -px.x, px.y ) ).rgb );
   float facing = clamp( dot( normalize( vViewPosition ), normal ), 0.0, 1.0 );
-  float fresnel = 0.05 + 0.95 * pow( 1.0 - facing, 4.0 );
+  // Stronger from above than real water, so that it reads as water in the top view.
+  float fresnel = 0.17 + 0.83 * pow( 1.0 - facing, 3.0 );
   outgoingLight = mix( outgoingLight - totalSpecular * 0.85 * surfaceWet, mirrored, clamp( fresnel * 1.15, 0.0, 0.9 ) * surfaceWet ) + reflectedLight.directSpecular * surfaceWet * 0.4;
 }
 #endif
@@ -320,7 +325,7 @@ export function weather(root: THREE.Object3D, skip: Iterable<THREE.Object3D>, to
     if (object instanceof THREE.Mesh) {
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         if (material instanceof THREE.MeshStandardMaterial && !material.transparent && material.emissiveIntensity * material.emissive.getHex() === 0) {
-          surface(material, { GRIME: top, GRIME_AMOUNT: amount });
+          surface(material, { GRIME: top, GRIME_AMOUNT: amount * (material.userData.grime ?? 1) });
         }
       }
     }

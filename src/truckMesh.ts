@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { IDLE_RPM } from "./drivetrain";
 import { buildScaniaCabInterior } from "./cabInterior";
+import { buildCabExterior, buildSideMirrors, roundedBox } from "./cabExterior";
 import { mergeStatic } from "./mergeStatic";
 import type { LiveCabDisplays } from "./cabTextures";
 import {
@@ -355,156 +356,6 @@ function addSideUnderrunRails(
   }
 }
 
-/**
- * Builds the detailed exterior Scania Next Gen R/S Series cab shell.
- * Kept inside `cabShell` so the interior cab camera hides it cleanly without occlusion.
- */
-function buildExteriorScaniaCab(
-  cabShell: THREE.Group,
-  cabZ: number,
-  cabPaint: THREE.Material,
-  dark: THREE.Material,
-  chrome: THREE.Material,
-  glass: THREE.Material,
-  windowBlinds: THREE.Object3D[],
-): void {
-  const frontZ = cabZ + 1.16;
-  const rearZ = cabZ - 1.06;
-  const cabLen = frontZ - rearZ;
-  const cabW = 2.46;
-
-  const drlMat = mat(0xffffff, { emissive: 0xeaf6ff, emissiveIntensity: 1.15 });
-  const headlightMat = mat(0xfff4d6, { emissive: 0xffdf90, emissiveIntensity: 0.85 });
-  const amberMat = mat(0xf4a828, { emissive: 0xd87c10, emissiveIntensity: 0.9 });
-  const grilleDark = mat(0x14171c, { roughness: 0.5, metalness: 0.25 });
-
-  // 1. Sculpted lower bumper + aerodynamic lower air-dam chin
-  cabShell.add(box(cabW, 0.44, 0.36, cabPaint, 0, 0.74, frontZ - 0.04));
-  cabShell.add(box(cabW - 0.08, 0.16, 0.22, dark, 0, 0.48, frontZ - 0.02));
-  // Lower bumper center mesh intake & footstep recess
-  cabShell.add(box(1.22, 0.24, 0.08, grilleDark, 0, 0.74, frontZ + 0.13, false));
-  cabShell.add(box(1.16, 0.04, 0.1, chrome, 0, 0.66, frontZ + 0.14, false));
-
-  // Modern angular Scania headlights + LED DRL brow + lower fog lamps
-  for (const sx of [-0.90, 0.90]) {
-    cabShell.add(box(0.42, 0.22, 0.1, dark, sx, 0.80, frontZ + 0.12, false));
-    cabShell.add(box(0.36, 0.14, 0.11, headlightMat, sx, 0.80, frontZ + 0.13, false));
-    cabShell.add(box(0.38, 0.032, 0.115, drlMat, sx, 0.89, frontZ + 0.132, false));
-    // Lower fog light in bumper corner
-    cabShell.add(box(0.18, 0.08, 0.08, headlightMat, sx * 0.98, 0.56, frontZ + 0.12, false));
-  }
-
-  // 2. Main lower cab body (doors, fenders, entry steps, sleeper sides)
-  // Upper door & cowl beltline section
-  cabShell.add(box(cabW, 0.96, cabLen, cabPaint, 0, 1.46, (frontZ + rearZ) * 0.5));
-  // Lower side skirts & wheel arch cutouts behind front wheel
-  for (const side of [-1, 1]) {
-    // Flared front wheel arch fender wrapping cleanly over front steer axle (z = TRACTOR.wheelbase)
-    addWheelFender(cabShell, side * 1.12, 0.52, TRACTOR.wheelbase, 0.61, 0.42, dark, true);
-    // Painted arch lip above front tire
-    cabShell.add(box(0.12, 0.16, 1.32, cabPaint, side * 1.22, 1.10, TRACTOR.wheelbase));
-    // Recessed aluminum cab entry steps (2 steps right below door!)
-    cabShell.add(box(0.14, 0.42, 0.64, dark, side * 1.16, 0.74, TRACTOR.wheelbase + 0.28));
-    cabShell.add(box(0.16, 0.04, 0.56, chrome, side * 1.18, 0.58, TRACTOR.wheelbase + 0.28, false));
-    cabShell.add(box(0.16, 0.04, 0.56, chrome, side * 1.18, 0.84, TRACTOR.wheelbase + 0.28, false));
-    // Side body crease, door shut-line, and chrome door handle
-    cabShell.add(box(0.02, 1.15, 0.02, dark, side * (cabW * 0.5 + 0.005), 1.65, cabZ - 0.14, false));
-    cabShell.add(box(0.04, 0.05, 0.18, chrome, side * (cabW * 0.5 + 0.015), 1.46, cabZ - 0.02, false));
-    // Side orange repeater indicator near wheel arch
-    cabShell.add(box(0.03, 0.05, 0.12, amberMat, side * (cabW * 0.5 + 0.01), 1.12, TRACTOR.wheelbase + 0.52, false));
-  }
-
-  // 3. Iconic Scania Next Gen Front T-Grille (layered dark mesh + satin chrome horizontal ribs)
-  cabShell.add(box(1.92, 0.92, 0.12, grilleDark, 0, 1.46, frontZ + 0.02, false));
-  for (let i = 0; i < 4; i++) {
-    const w = 1.84 - i * 0.12;
-    const y = 1.76 - i * 0.18;
-    cabShell.add(box(w, 0.095, 0.15, cabPaint, 0, y, frontZ + 0.04, false));
-    cabShell.add(box(w - 0.06, 0.022, 0.16, chrome, 0, y + 0.052, frontZ + 0.048, false));
-  }
-  // Upper Scania badge strip right below windshield
-  cabShell.add(box(1.24, 0.075, 0.08, chrome, 0, 1.94, frontZ + 0.05, false));
-
-  // 4. Upper Cab Greenhouse (Sloped Windshield + Contoured Side Windows + Rear Sleeper Wall)
-  // Rear sleeper bulkhead & side rear pillars (B/C pillars)
-  cabShell.add(box(cabW, 1.18, 0.82, cabPaint, 0, 2.50, rearZ + 0.41));
-  // Dark sleeper side accent panel
-  for (const side of [-1, 1]) {
-    cabShell.add(box(0.03, 0.62, 0.52, dark, side * (cabW * 0.5 + 0.005), 2.48, rearZ + 0.42, false));
-  }
-
-  // Slim sloped front A-pillars & upper roof brow
-  for (const side of [-1, 1]) {
-    const pillar = box(0.12, 1.06, 0.14, cabPaint, side * 1.17, 2.46, frontZ - 0.10);
-    pillar.rotation.x = -0.18;
-    cabShell.add(pillar);
-
-    // Side window tinted glass + dark rubber frame. The blind hides the empty cab behind the glass.
-    for (const edge of [-1, 1]) {
-      cabShell.add(box(0.06, 0.07, 1.24, dark, side * 1.21, 2.445 + edge * 0.395, cabZ + 0.28, false));
-      cabShell.add(box(0.06, 0.86, 0.06, dark, side * 1.21, 2.44, cabZ + 0.28 + edge * 0.59, false));
-    }
-    const blind = box(0.04, 0.8, 1.2, dark, side * 1.21, 2.44, cabZ + 0.28, false);
-    windowBlinds.push(blind);
-    cabShell.add(blind);
-    cabShell.add(box(0.07, 0.74, 1.14, glass, side * 1.22, 2.46, cabZ + 0.28, false));
-  }
-
-  // Sloped panoramic windshield glass + resting wipers
-  const windGlass = box(2.24, 1.04, 0.06, glass, 0, 2.46, frontZ - 0.07, false);
-  windGlass.rotation.x = -0.18;
-  cabShell.add(windGlass);
-  const windFrameTop = box(2.44, 0.26, 0.34, cabPaint, 0, 3.04, frontZ - 0.20);
-  cabShell.add(windFrameTop);
-  // Twin exterior windshield wipers at cowl
-  for (const wx of [-0.45, 0.42]) {
-    cabShell.add(box(0.68, 0.03, 0.04, dark, wx, 2.04, frontZ + 0.04, false));
-  }
-
-  // 5. Roof, Aerodynamic Sun Visor, Marker Lights & Highline/Topline Curved Roof Air Deflector!
-  cabShell.add(box(cabW - 0.04, 0.24, cabLen - 0.18, cabPaint, 0, 3.10, (frontZ + rearZ) * 0.5 - 0.06));
-
-  // Aerodynamic curved dark sun visor protruding cleanly above windshield with twin white/amber markers
-  const visor = box(2.42, 0.18, 0.28, dark, 0, 2.94, frontZ + 0.06);
-  visor.rotation.x = 0.22;
-  cabShell.add(visor);
-  for (const mx of [-0.94, -0.32, 0.32, 0.94]) {
-    cabShell.add(box(0.16, 0.045, 0.06, Math.abs(mx) > 0.5 ? amberMat : drlMat, mx, 2.97, frontZ + 0.19, false));
-  }
-
-  // Sculpted Highline Roof Air Deflector (sweeps smoothly from windshield header up to 3.88 m trailer height!)
-  const spoilerShape = new THREE.Shape();
-  spoilerShape.moveTo(0, 0);
-  spoilerShape.lineTo(1.68, 0);
-  spoilerShape.quadraticCurveTo(1.22, 0.58, 0.18, 0.72);
-  spoilerShape.lineTo(0, 0.72);
-  spoilerShape.closePath();
-  const spoilerGeo = new THREE.ExtrudeGeometry(spoilerShape, {
-    depth: 2.30,
-    bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.03,
-    bevelSegments: 2,
-  });
-  // ExtrudeGeometry is in XY extruded along +Z. Rotate Y by -PI/2 so X becomes +Z (forward), Z becomes -X (width)
-  spoilerGeo.rotateY(-Math.PI / 2);
-  spoilerGeo.translate(1.15, 3.18, rearZ + 0.06);
-  const spoilerMesh = new THREE.Mesh(spoilerGeo, cabPaint);
-  spoilerMesh.castShadow = true;
-  spoilerMesh.receiveShadow = true;
-  cabShell.add(spoilerMesh);
-
-  // Twin side air-deflector extenders behind B-pillars
-  for (const side of [-1, 1]) {
-    cabShell.add(box(0.08, 1.95, 0.24, cabPaint, side * 1.20, 2.38, rearZ - 0.08));
-    // Roof chrome air horn
-    const horn = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.06, 0.42, 10), chrome);
-    horn.rotation.x = Math.PI / 2;
-    horn.position.set(side * 0.88, 3.24, cabZ + 0.52);
-    cabShell.add(horn);
-  }
-}
-
 export function createTruckVisual(): TruckVisual {
   const rigConfig = loadRigConfig();
   const rigType = rigConfig.rigType;
@@ -525,13 +376,6 @@ export function createTruckVisual(): TruckVisual {
   const dark = mat(0x1b2026, { roughness: 0.65, metalness: 0.12 });
   const chassis = mat(0x282d34, { metalness: 0.45, roughness: 0.48 });
   const aluminum = mat(0xc4ccd4, { metalness: 0.78, roughness: 0.28 });
-  const glass = new THREE.MeshStandardMaterial({
-    color: 0x385870,
-    transparent: true,
-    opacity: 0.52,
-    roughness: 0.08,
-    metalness: 0.35,
-  });
   const chrome = mat(0xd4dce4, { metalness: 0.88, roughness: 0.2 });
   const rubber = mat(0x202224, { roughness: 0.92 });
   const amberLight = mat(0xf6aa28, { emissive: 0xd87c10, emissiveIntensity: 0.8 });
@@ -556,13 +400,13 @@ export function createTruckVisual(): TruckVisual {
     const tankLen = Math.min(2.05, midSpan - 0.28);
     const tankZ = 0.68 + midSpan * 0.5;
     // Left side: Polished aluminum diesel fuel tank with stainless straps
-    tractor.add(box(0.56, 0.54, tankLen, aluminum, -0.88, 0.72, tankZ));
+    tractor.add(roundedBox(0.58, 0.58, tankLen, 0.13, aluminum, -0.88, 0.72, tankZ));
     for (const sOff of [-tankLen * 0.32, tankLen * 0.32]) {
-      tractor.add(box(0.59, 0.57, 0.05, dark, -0.88, 0.72, tankZ + sOff, false));
+      tractor.add(roundedBox(0.6, 0.6, 0.05, 0.024, dark, -0.88, 0.72, tankZ + sOff, false));
     }
     // Right side: Exhaust DPF muffler box + AdBlue tank + battery box
-    tractor.add(box(0.52, 0.52, tankLen * 0.54, dark, 0.88, 0.72, tankZ + tankLen * 0.22));
-    tractor.add(box(0.46, 0.44, tankLen * 0.36, aluminum, 0.86, 0.68, tankZ - tankLen * 0.28));
+    tractor.add(roundedBox(0.52, 0.52, tankLen * 0.54, 0.06, dark, 0.88, 0.72, tankZ + tankLen * 0.22));
+    tractor.add(roundedBox(0.46, 0.44, tankLen * 0.36, 0.06, aluminum, 0.86, 0.68, tankZ - tankLen * 0.28));
   }
 
   // Rear drive axle quarter-fenders & rear mudflaps
@@ -584,23 +428,14 @@ export function createTruckVisual(): TruckVisual {
   // --- EXTERIOR SCANIA CAB SHELL ---
   const cabShell = new THREE.Group();
   const windowBlinds: THREE.Object3D[] = [];
-  buildExteriorScaniaCab(cabShell, cabZ, cabPaint, dark, chrome, glass, windowBlinds);
+  buildCabExterior(cabShell, windowBlinds, { cabZ, axleZ: TRACTOR.wheelbase, paint: cabPaint, chrome });
+  for (const side of [-1, 1]) addWheelFender(cabShell, side * 1.05, 0.52, TRACTOR.wheelbase, 0.62, 0.4, dark, true);
   tractor.add(cabShell);
 
   // --- AERODYNAMIC EXTERIOR SIDE MIRRORS (visible in both exterior & side views!) ---
   const sideMirrors = new THREE.Group();
   tractor.add(sideMirrors);
-  for (const side of [-1, 1]) {
-    const mirrorBaseZ = cabZ + 0.92;
-    // Upper & lower tubular mirror arms
-    sideMirrors.add(box(0.56, 0.045, 0.045, dark, side * 1.48, 2.56, mirrorBaseZ));
-    sideMirrors.add(box(0.52, 0.045, 0.045, dark, side * 1.46, 2.02, mirrorBaseZ));
-    // Sculpted aerodynamic main + lower wide-angle mirror casing
-    sideMirrors.add(box(0.11, 0.58, 0.26, dark, side * 1.78, 2.34, mirrorBaseZ));
-    sideMirrors.add(box(0.10, 0.18, 0.22, dark, side * 1.78, 1.94, mirrorBaseZ));
-    // Reflective glass face on rear of exterior mirror casing
-    sideMirrors.add(box(0.02, 0.52, 0.21, chrome, side * 1.78, 2.34, mirrorBaseZ - 0.13, false));
-  }
+  buildSideMirrors(sideMirrors, cabZ, cabPaint, dark);
 
   // Cab / Hyttvy convention (see cabInterior.ts): +X = driver's LEFT, -X = driver's RIGHT.
   // Mirror cameras must mount on those sides so HUD "Vänster"/"Höger" show the matching flank.

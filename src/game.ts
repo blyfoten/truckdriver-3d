@@ -45,7 +45,7 @@ import { TireTracks } from "./tracks";
 import { createForestReflections, createSky, setupSun } from "./atmosphere";
 import { FallingLeaves } from "./forest";
 import { GroundReflection, Lens, type LensSettings } from "./post";
-import { QUALITY, guessQuality, pixelRatio, saveQualityChoice, type Quality, type QualityChoice } from "./quality";
+import { QUALITY, guessQuality, pixelRatio, saveQualityChoice, type Quality, type QualityChoice, type QualitySettings } from "./quality";
 import { StillShadows } from "./stillShadows";
 import { surfaceUniforms } from "./surfaces";
 import { mirrorHousingTexture } from "./textures";
@@ -1397,7 +1397,7 @@ export class Game {
 
     const cam = this.activeCamera();
     const settings = QUALITY[this.quality];
-    if (settings.reflections && cam instanceof THREE.PerspectiveCamera && this.yard) this.renderReflection(cam);
+    if (cam instanceof THREE.PerspectiveCamera) this.renderReflection(cam, settings);
 
     // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
     const hideShell = this.insideCab();
@@ -1427,12 +1427,15 @@ export class Game {
   }
 
   /** Puddles show the world from below; what lies on the ground would be in the way. */
-  private renderReflection(cam: THREE.PerspectiveCamera): void {
+  private renderReflection(cam: THREE.PerspectiveCamera, { reflections, reflectionEvery }: QualitySettings): void {
     if (!this.yard) return;
+    surfaceUniforms.reflectionOn.value = 1;
+    if (this.puddles.stillGood(cam, reflectionEvery)) return;
+    surfaceUniforms.reflectionOn.value = 0;
     const hidden = [...this.yard.ground, this.yard.marker, this.truck.cabInterior, this.tracks.group].filter((o) => o.visible);
     for (const object of hidden) object.visible = false;
     cam.updateMatrixWorld();
-    this.puddles.render(this.renderer, this.scene, cam);
+    this.puddles.render(this.renderer, this.scene, cam, reflections);
     for (const object of hidden) object.visible = true;
     surfaceUniforms.reflection.value = this.puddles.target.texture;
     surfaceUniforms.reflectionMatrix.value.copy(this.puddles.matrix);

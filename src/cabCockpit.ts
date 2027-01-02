@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { keep } from "./keep";
 import { surface } from "./surfaces";
 
 /**
@@ -590,11 +591,11 @@ export function buildSteeringWheel(): THREE.Group {
   face.rotation.y = Math.PI;
   wheel.add(face);
 
-  const grain = leatherNormalMap(22, 1.5);
-  const holes = leatherNormalMap(22, 1.3, true);
+  const grain = keep("wheel grain", () => leatherNormalMap(22, 1.5));
+  const holes = keep("wheel holes", () => leatherNormalMap(22, 1.3, true));
   const leather = (map: THREE.Texture, color: number, roughness: number) =>
     new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, normalMap: map, normalScale: new THREE.Vector2(0.55, 0.55) });
-  const softTouch = leather(repeated(grain, 34, 34), 0x17181a, 0.62);
+  const softTouch = leather(keep("soft touch", () => repeated(grain, 34, 34)), 0x17181a, 0.62);
   const shell = new THREE.MeshStandardMaterial({ color: 0x101113, roughness: 0.5, metalness: 0.05 });
   const keyMat = new THREE.MeshStandardMaterial({ color: 0x1a1b1e, roughness: 0.42, metalness: 0.05 });
   const satin = new THREE.MeshStandardMaterial({ color: 0xb4b8bc, roughness: 0.3, metalness: 1 });
@@ -611,8 +612,8 @@ export function buildSteeringWheel(): THREE.Group {
     face.add(mesh);
   };
   const grip = 0.62;
-  const smoothHide = leather(repeated(grain, 22, 3), 0x3a2219, 0.5);
-  const gripHide = leather(repeated(holes, 9, 4), 0x24150f, 0.6);
+  const smoothHide = leather(keep("smooth hide", () => repeated(grain, 22, 3)), 0x3a2219, 0.5);
+  const gripHide = leather(keep("grip hide", () => repeated(holes, 9, 4)), 0x24150f, 0.6);
   arc(grip, Math.PI - grip, RIM_TUBE, smoothHide);
   arc(Math.PI + grip, Math.PI * 2 - grip, RIM_TUBE, smoothHide);
   arc(-grip, grip, RIM_TUBE + 0.0006, gripHide);
@@ -670,7 +671,7 @@ export function buildSteeringWheel(): THREE.Group {
   // Badge
   const badge = new THREE.Mesh(
     new THREE.CircleGeometry(0.0205, 64),
-    new THREE.MeshStandardMaterial({ map: badgeTexture(), roughness: 0.2, metalness: 0.35 }),
+    new THREE.MeshStandardMaterial({ map: keep("wheel badge", () => badgeTexture()), roughness: 0.2, metalness: 0.35 }),
   );
   badge.position.set(0, 0.006, 0.0336);
   const badgeRing = new THREE.Mesh(new THREE.TorusGeometry(0.0212, 0.0017, 14, 64), chrome);
@@ -701,7 +702,7 @@ export function buildSteeringWheel(): THREE.Group {
       const print = new THREE.Mesh(
         new THREE.PlaneGeometry(0.0155, 0.0155),
         new THREE.MeshBasicMaterial({
-          map: iconTexture(icon),
+          map: keep(`icon ${icon}`, () => iconTexture(icon)),
           color: icon === "phone" ? 0x63d68c : 0xd9e0e6,
           transparent: true,
           depthWrite: false,

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { keep } from "./keep";
 import { buildInstrumentCluster, buildSteeringWheel, leatherNormalMap } from "./cabCockpit";
 import {
   createBlueGlowDecalTexture,
@@ -144,12 +145,12 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   const displays = createLiveCabDisplays();
 
   // --- LUXURY TWO-TONE MATERIALS ---
-  const leatherStitched = createLeatherTextures("#5b3f35", true, 3, 1);
-  const leatherDark = createLeatherTextures("#3f2a23", false, 2, 2);
-  const creamTex = createCreamTrimTextures();
-  const speakerTex = createSpeakerGrilleTexture();
-  const switchesTex = createCenterSwitchesTexture();
-  const infoBezelTex = createInfotainmentBezelTexture();
+  const leatherStitched = keep("leather stitched", () => createLeatherTextures("#5b3f35", true, 3, 1));
+  const leatherDark = keep("leather dark", () => createLeatherTextures("#3f2a23", false, 2, 2));
+  const creamTex = keep("cream", () => createCreamTrimTextures());
+  const speakerTex = keep("speaker", () => createSpeakerGrilleTexture());
+  const switchesTex = keep("switches", () => createCenterSwitchesTexture());
+  const infoBezelTex = keep("infotainment", () => createInfotainmentBezelTexture());
 
   const brownLeatherStitched = new THREE.MeshStandardMaterial({
     map: leatherStitched.map,
@@ -160,7 +161,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   });
 
   // Dash tops: extruded shapes have UVs in metres, so the grain keeps its real size.
-  const dashGrain = leatherNormalMap(22, 1.4);
+  const dashGrain = keep("dash grain", () => leatherNormalMap(22, 1.4));
   dashGrain.repeat.set(24, 24);
   const dashLeather = new THREE.MeshStandardMaterial({
     color: 0x4a2f24,
@@ -170,7 +171,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
     metalness: 0,
   });
 
-  const trimGrain = dashGrain.clone();
+  const trimGrain = keep("trim grain", () => dashGrain.clone());
   trimGrain.repeat.set(10, 10);
   const brownLeather = new THREE.MeshStandardMaterial({
     color: 0x43291f,
@@ -743,7 +744,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   phoneTray.rotation.y = -0.22;
   tunnelGroup.add(phoneTray);
 
-  const phoneTex = createPhoneScreenTexture();
+  const phoneTex = keep("phone", () => createPhoneScreenTexture());
   const phoneGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(0.112, 0.066),
     new THREE.MeshStandardMaterial({
@@ -772,7 +773,7 @@ export function buildScaniaCabInterior(cabZ: number): CabInteriorBuild {
   tunnelGroup.add(pedestal);
 
   // Soft diffused blue ambient LED glow pool on the passenger footwell carpet (no harsh edges!)
-  const glowDecalTex = createBlueGlowDecalTexture();
+  const glowDecalTex = keep("blue glow", () => createBlueGlowDecalTexture());
   const footwellGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(0.82, 0.56),
     new THREE.MeshBasicMaterial({
