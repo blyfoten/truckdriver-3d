@@ -42,7 +42,13 @@ import {
   type RigConfig,
 } from "./rigConfig";
 import { TireTracks } from "./tracks";
-import { mirrorHousingTexture, realisticSkyTexture } from "./textures";
+import { createForestReflections, createSky, setupSun } from "./atmosphere";
+import { FallingLeaves } from "./forest";
+import { GroundReflection, Lens, type LensSettings } from "./post";
+import { QUALITY, guessQuality, pixelRatio, saveQualityChoice, type Quality, type QualityChoice } from "./quality";
+import { StillShadows } from "./stillShadows";
+import { surfaceUniforms } from "./surfaces";
+import { mirrorHousingTexture } from "./textures";
 import { createTruckVisual, disposeTruckVisual, mergeTruckVisual, updateTruckVisual, type TruckVisual } from "./truckMesh";
 import type { BirdView, CameraMode, GamePhase, LevelDef, RigState, ScoreState } from "./types";
 import { VrCockpit } from "./vr";
@@ -130,34 +136,54 @@ export class Game {
   private rightMirrorMesh: THREE.Mesh;
   private mirrorFrameL: THREE.Mesh;
   private mirrorFrameR: THREE.Mesh;
-  private skyDome: THREE.Mesh | null = null;
+  private readonly sky = createSky();
+  private readonly mist = new THREE.Fog(0xffffff);
+  private readonly fallingLeaves: FallingLeaves;
+  private readonly lens: Lens;
+  private readonly puddles = new GroundReflection();
+  private quality: Quality;
+  private qualityChoice: QualityChoice;
+  /** Level the yard was built for; an automatic step-down rebuilds it at the next start. */
+  private yardQuality: Quality;
+  /** Frame times since the last check, for stepping the graphics down on a slow machine. */
+  /** Where the truck was when the shadows were last drawn. */
+  private shadowPose = "";
+  private mirrorTurn = 0;
+  private slowFrames = { count: 0, time: 0 };
   private readonly cabEnv: THREE.Texture;
   /** Turns the cab reflections with the truck; shared by all cab materials. */
   private readonly cabEnvTurn = new THREE.Euler();
   private lastGamepadConnected = false;
   private readonly vr: VrCockpit;
-  private readonly sun = new THREE.DirectionalLight(0xfff5df, 1.92);
+  private readonly sun = new THREE.DirectionalLight();
+  private readonly stillShadows = new StillShadows(this.scene, this.sun);
   private cameraModeBeforeVr: CameraMode = "cab";
   private vrFrame = 0;
 
   private readonly root: HTMLElement;
 
-  constructor(root: HTMLElement) {
+  constructor(root: HTMLElement, quality: Quality, choice: QualityChoice) {
     this.root = root;
+    this.quality = quality;
+    this.qualityChoice = choice;
+    this.yardQuality = quality;
     this.root.innerHTML = shellHtml();
     const canvas = this.root.querySelector("canvas");
     this.hud = this.root.querySelector("#hud") as HTMLElement;
     if (!canvas) throw new Error("Canvas saknas");
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(pixelRatio(quality));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // Drawn once per frame in render(), not again for each mirror.
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMapping = THREE.CustomToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.lens = new Lens(this.renderer);
+    this.lens.ambientOcclusion = QUALITY[quality].ambientOcclusion;
+    this.fallingLeaves = new FallingLeaves(Math.round(110 * QUALITY[quality].leaves));
     this.cabEnv = cabReflections(this.renderer);
 
     this.cabCam = new THREE.PerspectiveCamera(72, 1, 0.06, 360);
@@ -168,11 +194,10 @@ export class Game {
     this.rightMirrorCam = new THREE.PerspectiveCamera(62, mirrorAspect, 0.12, 260);
     this.sideCam = new THREE.OrthographicCamera(-12, 12, 6, -6, 0.1, 80);
 
-    const rtOpts = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+    // Mirrors hold light, not finished colours, so that they match the view through the windscreen.
+    const rtOpts = { type: THREE.HalfFloatType, samples: quality === "low" ? 2 : 4 };
     this.leftRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
     this.rightRT = new THREE.WebGLRenderTarget(420, 680, rtOpts);
-    this.leftRT.texture.colorSpace = THREE.SRGBColorSpace;
-    this.rightRT.texture.colorSpace = THREE.SRGBColorSpace;
 
     const housingTex = mirrorHousingTexture();
     this.leftMirrorMesh = this.makeMirrorQuad(this.leftRT.texture, true);
@@ -200,7 +225,7 @@ export class Game {
     this.setupLights();
     this.bindUi();
     this.audio.setMuted(this.muted);
-    this.yard = buildYard(LEVELS[0]);
+    this.yard = buildYard(LEVELS[0], QUALITY[this.quality]);
     this.scene.add(this.yard.group);
     this.rig = createRig(
       LEVELS[0].spawn.x,
@@ -287,7 +312,8 @@ export class Game {
     const rt = side === "left" ? this.leftRT : this.rightRT;
     const w = rt.width;
     const h = rt.height;
-    const buf = new Uint8Array(w * h * 4);
+    const buf = new Uint16Array(w * h * 4);
+    const byte = (half: number) => 255 * Math.min(1, Math.max(0, THREE.DataUtils.fromHalfFloat(half))) ** (1 / 2.2);
     this.truck.cabInterior.visible = false;
     this.renderer.setRenderTarget(rt);
     this.renderer.render(this.scene, side === "left" ? this.leftMirrorCam : this.rightMirrorCam);
@@ -324,9 +350,9 @@ export class Game {
     for (let y = 0; y < h; y++) {
       for (let x = x0; x < x1; x++) {
         const o = (y * w + x) * 4;
-        r += buf[o]!;
-        g += buf[o + 1]!;
-        b += buf[o + 2]!;
+        r += byte(buf[o]!);
+        g += byte(buf[o + 1]!);
+        b += byte(buf[o + 2]!);
         n += 1;
       }
     }
@@ -334,50 +360,51 @@ export class Game {
   }
 
   private setupLights(): void {
-    this.scene.background = new THREE.Color(0x9ec0dc);
-    this.scene.fog = new THREE.Fog(0xb8d0e2, 85, 220);
+    this.scene.background = new THREE.Color(0x12171d);
+    this.scene.environment = createForestReflections(this.renderer);
+    this.scene.environmentIntensity = 1.5;
+    this.scene.add(this.sky, this.fallingLeaves.mesh);
+    setupSun(this.sun, QUALITY[this.quality].shadowMap);
+    this.scene.add(this.sun, new THREE.HemisphereLight(0xd8d6dc, 0x8a5c3a, 0.35));
+  }
 
-    // High-resolution sunlit Nordic cloud sky used for both sky dome & PBR environment reflections
-    const skyTex = realisticSkyTexture();
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    const envSphere = new THREE.Mesh(
-      new THREE.SphereGeometry(20, 32, 20),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide }),
-    );
-    envScene.add(envSphere);
-    const envRT = pmrem.fromScene(envScene, 0.03);
-    this.scene.environment = envRT.texture;
-    this.scene.environmentIntensity = 0.88;
-    pmrem.dispose();
+  /** Change the graphics level. `rebuild` also plants the right number of trees and leaves. */
+  private setQuality(quality: Quality, rebuild: boolean): void {
+    this.quality = quality;
+    const settings = QUALITY[quality];
+    this.renderer.setPixelRatio(pixelRatio(quality));
+    this.lens.ambientOcclusion = settings.ambientOcclusion;
+    this.sun.shadow.mapSize.setScalar(settings.shadowMap);
+    this.sun.shadow.map?.dispose();
+    this.sun.shadow.map = null;
+    this.stillShadows.clear();
+    this.slowFrames = { count: 0, time: 0 };
+    if (rebuild && this.yard) {
+      this.yardQuality = quality;
+      this.scene.remove(this.yard.group);
+      this.stillShadows.clear();
+      disposeYard(this.yard);
+      this.yard = buildYard(getLevel(this.yardLevelId), settings);
+      this.scene.add(this.yard.group);
+    }
+    this.resize();
+  }
 
-    // Visible panoramic sunlit cloud sky dome
-    this.skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(240, 40, 24),
-      new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, depthWrite: false, fog: false }),
-    );
-    this.skyDome.rotation.y = 0.35;
-    this.scene.add(this.skyDome);
-
-    const hemi = new THREE.HemisphereLight(0xf2f7ff, 0x5c6254, 1.18);
-    const sun = this.sun;
-    const fill = new THREE.DirectionalLight(0xbed6ee, 0.48);
-    fill.position.set(-24, 18, -16);
-    sun.position.set(32, 44, 20);
-    sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 4;
-    sun.shadow.camera.far = 135;
-    sun.shadow.camera.left = -52;
-    sun.shadow.camera.right = 52;
-    sun.shadow.camera.top = 52;
-    sun.shadow.camera.bottom = -52;
-    sun.shadow.bias = -0.00025;
-    this.scene.add(hemi, sun, fill);
+  /** Under about 32 frames per second for three seconds: one step simpler graphics. */
+  private watchSpeed(elapsed: number): void {
+    if (this.qualityChoice !== "auto" || this.quality === "low" || this.vr.active || this.phase !== "playing") return;
+    // Long gaps are level builds and hidden tabs.
+    if (elapsed > 0.5) return;
+    this.slowFrames.count += 1;
+    this.slowFrames.time += elapsed;
+    if (this.slowFrames.time < 3) return;
+    const mean = this.slowFrames.time / this.slowFrames.count;
+    this.slowFrames = { count: 0, time: 0 };
+    if (mean > 1 / 32) this.setQuality(this.quality === "high" ? "medium" : "low", false);
   }
 
   private makeMirrorQuad(texture: THREE.Texture, flip: boolean): THREE.Mesh {
-    const mat = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false });
+    const mat = new THREE.MeshBasicMaterial({ map: texture });
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
     if (flip) mesh.scale.x = -1;
     return mesh;
@@ -404,6 +431,15 @@ export class Game {
     this.root.querySelector("#btn-gear")?.addEventListener("click", () => {
       this.input.gearPressed = true;
     });
+    const graphics = this.root.querySelector<HTMLSelectElement>("#sel-quality");
+    if (graphics) {
+      graphics.value = this.qualityChoice;
+      graphics.addEventListener("change", () => {
+        this.qualityChoice = graphics.value as QualityChoice;
+        saveQualityChoice(this.qualityChoice);
+        this.setQuality(this.qualityChoice === "auto" ? guessQuality() : this.qualityChoice, true);
+      });
+    }
     this.root.querySelector("#btn-mute")?.addEventListener("click", () => {
       this.input.mutePressed = true;
     });
@@ -496,9 +532,10 @@ export class Game {
 
   /** A headset draws everything twice at 72+ frames per second, so shadows and mirrors get lighter. */
   private setVrQuality(vr: boolean): void {
-    this.sun.shadow.mapSize.setScalar(vr ? 1024 : 2048);
+    this.sun.shadow.mapSize.setScalar(vr ? 1024 : QUALITY[this.quality].shadowMap);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
+    this.stillShadows.clear();
     for (const target of [this.leftRT, this.rightRT]) target.setSize(vr ? 310 : 420, vr ? 500 : 680);
     this.vrFrame = 0;
   }
@@ -563,6 +600,7 @@ export class Game {
     if (this.yard) this.yard.group.visible = true;
     this.root.classList.remove("playing", "complete", "editor");
     this.root.classList.add("menu");
+    mergeTruckVisual(this.truck);
     const list = this.root.querySelector("#level-list");
     if (list) {
       list.innerHTML = LEVELS.map((level) => {
@@ -604,13 +642,15 @@ export class Game {
     if (this.phase !== "playing" && !this.vr.active) void this.enterLandscape();
     await this.audio.resume();
     this.level = getLevel(id);
-    if (!this.yard || this.yardLevelId !== this.level.id) {
+    if (!this.yard || this.yardLevelId !== this.level.id || this.yardQuality !== this.quality) {
       if (this.yard) {
         this.scene.remove(this.yard.group);
+        this.stillShadows.clear();
         disposeYard(this.yard);
       }
-      this.yard = buildYard(this.level);
+      this.yard = buildYard(this.level, QUALITY[this.quality]);
       this.yardLevelId = this.level.id;
+      this.yardQuality = this.quality;
       this.scene.add(this.yard.group);
     }
     // Shift long rigs forward so the trailer never spawns through concrete walls.
@@ -783,9 +823,6 @@ export class Game {
     }
 
     if (this.yard) {
-      for (const rotor of this.yard.rotors) {
-        rotor.rotation.z -= dt * 0.55;
-      }
       this.yard.marker.visible =
         this.phase === "playing" && (this.introTime !== null || this.cameraMode === "bird" || this.vr.active);
       this.yard.marker.position.y = 6.2 + Math.sin(now * 0.004) * 0.6;
@@ -807,6 +844,12 @@ export class Game {
     );
 
     this.updateCameras(dt, input.look);
+    surfaceUniforms.time.value = (now / 1000) % 3600;
+    if (this.fallingLeaves.mesh.visible) {
+      const eye = this.vr.active ? this.truck.tractor.position : this.activeCamera().position;
+      this.fallingLeaves.update(now / 1000, eye);
+    }
+    this.watchSpeed(elapsed);
     if (this.vr.active) {
       this.vr.update(dt, this.rig);
       this.updateVrStatus();
@@ -1009,10 +1052,10 @@ export class Game {
       cabZ + Math.cos(yaw) * 14,
     );
 
-    if (this.skyDome) {
-      this.skyDome.visible = this.phase !== "editor";
-      this.skyDome.position.set(this.rig.x, 0, this.rig.z);
-    }
+    const outdoors = this.phase !== "editor";
+    this.sky.visible = outdoors;
+    this.fallingLeaves.mesh.visible = outdoors;
+    this.scene.fog = outdoors ? this.mist : null;
 
     this.cabEnvTurn.y = this.rig.heading;
     this.fitBirdCam(dt);
@@ -1161,7 +1204,36 @@ export class Game {
     this.birdCam.lookAt(aim);
   }
 
+  /** Behind the menu: the rig in the evening sun, seen from low down and slowly drifting. */
+  private updateMenuCam(): void {
+    const w = this.root.clientWidth || 1;
+    const h = this.root.clientHeight || 1;
+    const fwd = headingForward(this.rig.heading);
+    const middle = trailerRear(this.rig);
+    const nose = new THREE.Vector3(this.rig.x + fwd.x * 3, 1.9, this.rig.z + fwd.z * 3);
+    const angle = this.rig.heading + 0.72 + Math.sin(performance.now() * 0.00009) * 0.2;
+    const range = w > h ? 15 : 20;
+    const { minX, maxX, minZ, maxZ } = this.level.bounds;
+    const cam = this.cineCam;
+    cam.position.set(
+      clamp(nose.x + Math.sin(angle) * range, minX + 1, maxX - 1),
+      1.75,
+      clamp(nose.z + Math.cos(angle) * range, minZ + 1, maxZ - 1),
+    );
+    const target = nose.lerp(new THREE.Vector3(middle.x, 1.9, middle.z), 0.3);
+    // The menu covers the right part of a wide screen.
+    const view = target.clone().sub(cam.position);
+    if (w > 900 && w > h) target.add(new THREE.Vector3(-view.z, 0, view.x).normalize().multiplyScalar(view.length() * 0.15));
+    else target.y -= view.length() * 0.12;
+    cam.lookAt(target);
+    this.setCineFov(w > h ? 42 : 55);
+  }
+
   private updateCineCam(): void {
+    if (this.phase === "menu") {
+      this.updateMenuCam();
+      return;
+    }
     const cam = this.cineCam;
     const dock = this.level.dock;
     const out = headingForward(dock.heading);
@@ -1260,10 +1332,24 @@ export class Game {
     (window as unknown as { __mirrorProbe?: typeof probe }).__mirrorProbe = probe;
   }
 
+  /** Shadows only change when the truck moves; the rest of the world is drawn once. */
+  private updateShadows(): void {
+    const outdoors = this.phase !== "editor";
+    if (outdoors && !this.stillShadows.ready && this.yard) {
+      this.stillShadows.draw(this.renderer, this.yard.group, [this.truck.root, this.vr.cab, this.editorGround]);
+      this.shadowPose = "";
+    }
+    this.stillShadows.show(outdoors);
+    const { x, z, heading, trailerHeading, dollyHeading, steer } = this.rig;
+    const pose = [outdoors, this.truck.root.uuid, this.truck.merged, this.distance, x, z, heading, trailerHeading, dollyHeading, steer].join();
+    if (pose === this.shadowPose) return;
+    this.shadowPose = pose;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   private renderVr(): void {
     const { renderer, truck, vr } = this;
-    // Everything but the truck stands still, so a parked rig needs no new shadows.
-    renderer.shadowMap.needsUpdate = this.vrFrame < 4 || Math.abs(this.rig.speed) > 0.001;
+    this.updateShadows();
 
     // One mirror per frame. They are ordinary renders, so the headset's stereo camera is set aside.
     const left = this.vrFrame % 2 === 0;
@@ -1289,42 +1375,40 @@ export class Game {
   private render(): void {
     const w = this.root.clientWidth;
     const h = this.root.clientHeight;
-    this.renderer.shadowMap.needsUpdate = true;
+    this.updateShadows();
     const showMirrors =
       this.phase === "playing" && this.cameraMode === "cab" && this.introTime === null && !this.flight;
 
     if (showMirrors) {
       this.truck.cabInterior.visible = false;
-      this.renderer.setRenderTarget(this.leftRT);
-      this.renderer.render(this.scene, this.leftMirrorCam);
-      this.renderer.setRenderTarget(this.rightRT);
-      this.renderer.render(this.scene, this.rightMirrorCam);
+      this.mirrorTurn += 1;
+      const both = !QUALITY[this.quality].mirrorsTakeTurns;
+      if (both || this.mirrorTurn % 2 === 0) {
+        this.renderer.setRenderTarget(this.leftRT);
+        this.renderer.render(this.scene, this.leftMirrorCam);
+      }
+      if (both || this.mirrorTurn % 2 === 1) {
+        this.renderer.setRenderTarget(this.rightRT);
+        this.renderer.render(this.scene, this.rightMirrorCam);
+      }
       this.renderer.setRenderTarget(null);
       this.truck.cabInterior.visible = true;
     }
 
-    const cam =
-      this.phase === "editor"
-        ? this.sideCam
-        : this.phase === "complete" || (this.phase === "playing" && (this.introTime !== null || this.flight !== null))
-          ? this.cineCam
-          : this.cameraMode === "bird" || this.phase === "menu"
-            ? this.birdCam
-            : this.cabCam;
-    if (this.phase === "menu") {
-      this.birdDistance = 0;
-      this.birdCam.position.set(18, 32, -22);
-      this.birdCam.lookAt(0, 0, 4);
-    }
-    if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.near = this.phase === "editor" ? 180 : 95;
-      this.scene.fog.far = this.phase === "editor" ? 450 : 240;
-    }
+    const cam = this.activeCamera();
+    const settings = QUALITY[this.quality];
+    if (settings.reflections && cam instanceof THREE.PerspectiveCamera && this.yard) this.renderReflection(cam);
+
     // Hide opaque exterior cab shell so the interior panoramic windshield reads correctly.
     const hideShell = this.insideCab();
     if (hideShell) this.truck.cabShell.visible = false;
     this.renderer.autoClear = true;
-    this.renderer.render(this.scene, cam);
+    if (settings.post && cam instanceof THREE.PerspectiveCamera) {
+      this.lens.render(this.scene, cam, this.lensSettings(cam), surfaceUniforms.time.value);
+    } else {
+      this.renderer.render(this.scene, cam);
+    }
+    surfaceUniforms.reflectionOn.value = 0;
     if (hideShell) this.truck.cabShell.visible = true;
 
     if (showMirrors) {
@@ -1334,6 +1418,39 @@ export class Game {
       this.renderer.render(this.overlayScene, this.overlayCam);
       this.renderer.autoClear = true;
     }
+  }
+
+  private activeCamera(): THREE.PerspectiveCamera | THREE.OrthographicCamera {
+    if (this.phase === "editor") return this.sideCam;
+    if (this.phase !== "playing" || this.introTime !== null || this.flight !== null) return this.cineCam;
+    return this.cameraMode === "bird" ? this.birdCam : this.cabCam;
+  }
+
+  /** Puddles show the world from below; what lies on the ground would be in the way. */
+  private renderReflection(cam: THREE.PerspectiveCamera): void {
+    if (!this.yard) return;
+    const hidden = [...this.yard.ground, this.yard.marker, this.truck.cabInterior, this.tracks.group].filter((o) => o.visible);
+    for (const object of hidden) object.visible = false;
+    cam.updateMatrixWorld();
+    this.puddles.render(this.renderer, this.scene, cam);
+    for (const object of hidden) object.visible = true;
+    surfaceUniforms.reflection.value = this.puddles.target.texture;
+    surfaceUniforms.reflectionMatrix.value.copy(this.puddles.matrix);
+    surfaceUniforms.reflectionOn.value = 1;
+  }
+
+  /** Shallow focus where the picture is for looking at; everything is sharp while driving. */
+  private lensSettings(cam: THREE.PerspectiveCamera): LensSettings {
+    if (this.phase === "menu") {
+      const fwd = headingForward(this.rig.heading);
+      return { focus: cam.position.distanceTo(new THREE.Vector3(this.rig.x + fwd.x * 3.5, 1.7, this.rig.z + fwd.z * 3.5)), blur: 0.95 };
+    }
+    if (this.phase === "complete") {
+      const out = headingForward(this.level.dock.heading);
+      const focus = cam.position.distanceTo(new THREE.Vector3(this.level.dock.x + out.x * 9, 1, this.level.dock.z + out.z * 9));
+      return { focus, blur: 0.55 };
+    }
+    return { focus: null, blur: 0 };
   }
 
   private layoutMirrors(w: number, h: number): void {
@@ -1576,7 +1693,15 @@ function shellHtml(): string {
         <button id="btn-vr" class="editor-launch" hidden>Kör i VR</button>
         <p id="vr-note" hidden></p>
         <button id="btn-editor-menu" class="editor-launch">Redigera ekipage</button>
-        <p class="credits">Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat.</p>
+        <label class="quality-row">Grafik
+          <select id="sel-quality">
+            <option value="auto">Automatisk</option>
+            <option value="high">Hög</option>
+            <option value="medium">Mellan</option>
+            <option value="low">Låg</option>
+          </select>
+        </label>
+        <p class="credits">Foton av skog, asfalt och betong: <a href="https://polyhaven.com" target="_blank" rel="noopener">Poly Haven</a>, CC0. Motorljud: <a href="https://freesound.org/s/276477/" target="_blank" rel="noopener">Diesel V8 Engine Start</a> av vanishing_points, <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>, klippt och bearbetat.</p>
       </div>
     </section>
     <section class="editor-screen">

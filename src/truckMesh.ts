@@ -11,6 +11,7 @@ import {
   dollyTrailerFrontOverhang,
   hitchPosition,
 } from "./physics";
+import { weather } from "./surfaces";
 import { trailerSideTexture } from "./textures";
 import type { DockStatus, RigState, RigType } from "./types";
 import { loadRigConfig } from "./rigConfig";
@@ -96,7 +97,7 @@ function wheel(radius: number, width: number, dual = false): THREE.Group {
   const spin = new THREE.Group();
   root.add(spin);
 
-  const tireMat = mat(0x191b1e, { roughness: 0.9, metalness: 0.04 });
+  const tireMat = mat(0x24211e, { roughness: 0.95, metalness: 0 });
   const rimMat = mat(0xcad2da, { metalness: 0.84, roughness: 0.24 });
   const hubMat = mat(0x282d34, { metalness: 0.55, roughness: 0.4 });
   const lugMat = mat(0xe4eaf0, { metalness: 0.9, roughness: 0.2 });
@@ -513,7 +514,13 @@ export function createTruckVisual(): TruckVisual {
   const dolly = new THREE.Group();
   root.add(tractor, trailer, dolly);
 
-  const cabPaint = mat(0x16466e, { metalness: 0.44, roughness: 0.32 });
+  const cabPaint = new THREE.MeshPhysicalMaterial({
+    color: 0x0f3f68,
+    metalness: 0.5,
+    roughness: 0.38,
+    clearcoat: 1,
+    clearcoatRoughness: 0.05,
+  });
   const dark = mat(0x1b2026, { roughness: 0.65, metalness: 0.12 });
   const chassis = mat(0x282d34, { metalness: 0.45, roughness: 0.48 });
   const aluminum = mat(0xc4ccd4, { metalness: 0.78, roughness: 0.28 });
@@ -887,6 +894,8 @@ export function createTruckVisual(): TruckVisual {
   }
 
   dolly.visible = rigType === "dolly";
+  const clean = [cabInterior, ...frontWheels, ...rollingWheels, ...dollyWheels];
+  for (const part of [tractor, trailer, dolly]) weather(part, clean);
 
   return {
     root,
@@ -996,7 +1005,7 @@ export function disposeMaterial(material: THREE.Material | THREE.Material[]): vo
   for (const item of Array.isArray(material) ? material : [material]) {
     for (const [key, value] of Object.entries(item)) {
       // The reflection map is shared by every truck that gets built.
-      if (key !== "envMap" && value instanceof THREE.Texture) value.dispose();
+      if (key !== "envMap" && value instanceof THREE.Texture && !value.userData.shared) value.dispose();
     }
     item.dispose();
   }

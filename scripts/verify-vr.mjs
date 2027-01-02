@@ -68,6 +68,8 @@ const hold = (hand, id, value) =>
 const stick = (hand, x, y) =>
   page.evaluate(([h, a, b]) => window.__xr.controllers[h].updateAxes("thumbstick", a, b), [hand, x, y]);
 
+// The pictures of the world are loaded first.
+await page.waitForFunction(() => window.__game);
 await page.evaluate(() => (window.__game.cameraMode = "bird"));
 await page.locator("#btn-vr").click();
 await page.waitForFunction(() => window.__game.vr.active);

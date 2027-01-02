@@ -10,3 +10,13 @@ Licence: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) — att
 
 `src/assets/engine-v8-cycles.json` marks each engine cycle in that excerpt as
 `[start s, duration s, rms]`.
+
+## Photos and light
+
+Everything in `src/assets/world/` is made from scans by [Poly Haven](https://polyhaven.com),
+licence [CC0](https://polyhaven.com/license) (free for any use):
+
+- `forest-view*`, `forest-light` — Autumn Forest 04
+- `asphalt-*` — Asphalt 02, `concrete-*` — Concrete Wall 008, `leaves-ground-*` — Forest Leaves 04
+- `sheet-*` — Box Profile Metal Sheet, `container-*` — Container Side, `bark-color` — Bark Brown 02
+- `spruce` — drawn from the twigs of Fir Sapling Medium; `branch`, `leaf` — from the leaves of Island Tree 02

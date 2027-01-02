@@ -1,16 +1,11 @@
 import * as THREE from "three";
 import { mergeStatic } from "./mergeStatic";
 import { headingForward } from "./math";
-import {
-  asphaltTexture,
-  baySignTexture,
-  concreteTexture,
-  concreteWallTexture,
-  containerTexture,
-  grassTerrainTexture,
-  stripeTexture,
-  warehouseCladdingTexture,
-} from "./textures";
+import { buildForest, buildLeaves } from "./forest";
+import { photo } from "./photos";
+import type { QualitySettings } from "./quality";
+import { asphaltMaterial, concreteMaterial, containerMaterial, sheetMaterial, surface, surfaceUniforms, weather } from "./surfaces";
+import { baySignTexture, graffitiTexture, stripeTexture } from "./textures";
 import { createParkedTrailerMesh, disposeMaterial } from "./truckMesh";
 import { buildLevelColliders, warehouseFacade } from "./levelColliders";
 import type { DockStatus, LevelDef, Obstacle } from "./types";
@@ -20,7 +15,8 @@ export interface YardBuild {
   dockZone: THREE.Mesh;
   dockMat: THREE.MeshStandardMaterial;
   colliders: Obstacle[];
-  rotors: THREE.Object3D[];
+  /** Everything lying on the ground; left out of what puddles reflect. */
+  ground: THREE.Object3D[];
   /** Arrow above the dock, shown in the overhead views only. */
   marker: THREE.Object3D;
 }
@@ -28,6 +24,7 @@ export interface YardBuild {
 export function disposeYard(yard: YardBuild): void {
   yard.group.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
+    if (obj instanceof THREE.InstancedMesh) obj.dispose();
     obj.geometry.dispose();
     disposeMaterial(obj.material);
   });
@@ -61,47 +58,30 @@ function meshBox(
   return mesh;
 }
 
-export function buildYard(level: LevelDef): YardBuild {
+export function buildYard(level: LevelDef, quality: QualitySettings): YardBuild {
   const group = new THREE.Group();
-  const rotors: THREE.Object3D[] = [];
+  const rand = seeded(level.id * 9973 + 101);
 
-  const asphalt = new THREE.MeshStandardMaterial({
-    map: asphaltTexture(),
-    roughness: 0.84,
-    color: 0xa7abb0,
-    metalness: 0.05,
-    side: THREE.DoubleSide,
-  });
-  const concrete = new THREE.MeshStandardMaterial({
-    map: concreteTexture(),
-    roughness: 0.88,
-    metalness: 0.05,
-  });
-  const wallPlainMat = new THREE.MeshStandardMaterial({
-    map: concreteWallTexture("plain"),
-    roughness: 0.9,
-    metalness: 0.04,
-  });
-  const wallGrafAMat = new THREE.MeshStandardMaterial({
-    map: concreteWallTexture("graffitiA"),
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-  const wallGrafBMat = new THREE.MeshStandardMaterial({
-    map: concreteWallTexture("graffitiB"),
-    roughness: 0.86,
-    metalness: 0.04,
-  });
-  const wallCapMat = new THREE.MeshStandardMaterial({
-    color: 0xaab0b6,
-    roughness: 0.82,
-    metalness: 0.06,
-  });
-  const warehouseMat = new THREE.MeshStandardMaterial({
-    map: warehouseCladdingTexture(),
-    roughness: 0.64,
-    metalness: 0.2,
-  });
+  const { minX, maxX, minZ, maxZ } = level.bounds;
+  surfaceUniforms.yard.value.set(minX, minZ, maxX, maxZ);
+  const asphalt = asphaltMaterial(!quality.post);
+  const concrete = concreteMaterial();
+  const wallPlainMat = concreteMaterial(0xdcdcdc, true);
+  const wallCapMat = concreteMaterial(0xcfcfcf, true);
+  const graffiti = (["graffitiA", "graffitiB"] as const).map(
+    (variant) =>
+      new THREE.MeshStandardMaterial({
+        map: graffitiTexture(variant),
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        roughness: 0.8,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      }),
+  );
+  // Falu red, as on any Swedish building that wants to be seen against a forest.
+  const warehouseMat = sheetMaterial(0x8e3a2a);
   const darkMat = new THREE.MeshStandardMaterial({ color: 0x242a32, roughness: 0.65, metalness: 0.15 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x8b95a0, roughness: 0.42, metalness: 0.65 });
   const stripe = new THREE.MeshStandardMaterial({ map: stripeTexture(), roughness: 0.55 });
@@ -114,19 +94,26 @@ export function buildYard(level: LevelDef): YardBuild {
 
   // Yard asphalt pad (thin box so cab-camera winding never hides asphalt)
   const ground = new THREE.Mesh(new THREE.BoxGeometry(spanX, 0.08, spanZ), asphalt);
-  ground.position.set(yardMidX, -0.04, yardMidZ);
+  // Moved in the geometry: the shader finds puddles and leaves by position in the yard.
+  ground.geometry.translate(yardMidX, -0.04, yardMidZ);
   ground.receiveShadow = true;
   group.add(ground);
 
-  // Expansive Nordic meadow / woodland terrain outside the yard
   const outerGround = new THREE.Mesh(
-    new THREE.PlaneGeometry(360, 360),
-    new THREE.MeshStandardMaterial({
-      map: grassTerrainTexture(),
-      roughness: 0.96,
-      metalness: 0.01,
-    }),
+    new THREE.PlaneGeometry(420, 420),
+    surface(
+      new THREE.MeshStandardMaterial({
+        map: photo("leaves-ground-color"),
+        normalMap: photo("leaves-ground-normal"),
+        color: 0xc4935f,
+        roughness: 0.95,
+        metalness: 0,
+      }),
+      { FOREST_FLOOR: "" },
+    ),
   );
+  const floorUv = outerGround.geometry.getAttribute("uv");
+  for (let i = 0; i < floorUv.count; i++) floorUv.setXY(i, floorUv.getX(i) * 140, floorUv.getY(i) * 140);
   outerGround.rotation.x = -Math.PI / 2;
   outerGround.position.set(yardMidX, -0.1, yardMidZ);
   outerGround.receiveShadow = true;
@@ -145,8 +132,7 @@ export function buildYard(level: LevelDef): YardBuild {
           obstacle,
           wallCounter++,
           wallPlainMat,
-          wallGrafAMat,
-          wallGrafBMat,
+          graffiti,
           wallCapMat,
           steelMat,
         ),
@@ -156,16 +142,26 @@ export function buildYard(level: LevelDef): YardBuild {
     }
   }
 
+  const lines = new THREE.Group();
+  const paint = new THREE.MeshStandardMaterial({
+    color: 0xe8c65a,
+    roughness: 0.6,
+    map: wornPaintTexture(),
+    alphaTest: 0.35,
+    alphaToCoverage: true,
+  });
   for (const guide of level.guides) {
-    const line = new THREE.Mesh(
-      new THREE.PlaneGeometry(guide.width, guide.length),
-      new THREE.MeshStandardMaterial({ color: 0xe8d27a, roughness: 0.7, side: THREE.DoubleSide }),
-    );
+    const shape = new THREE.PlaneGeometry(guide.width, guide.length);
+    const uv = shape.getAttribute("uv");
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * guide.width, (uv.getY(i) * guide.length) / 4);
+    const line = new THREE.Mesh(shape, paint);
+    line.receiveShadow = true;
     line.rotation.x = -Math.PI / 2;
     line.rotation.z = guide.heading;
     line.position.set(guide.x, 0.02, guide.z);
-    group.add(line);
+    lines.add(line);
   }
+  group.add(lines);
 
   // Painted target zone on the asphalt in front of the dock, where the trailer should end up.
   const zoneLength = 11;
@@ -201,10 +197,14 @@ export function buildYard(level: LevelDef): YardBuild {
   group.add(marker);
 
   addLamps(group, level, concrete);
-  addSurroundingScenery(group, level, rotors);
+  const leaves = buildLeaves(level, rand, quality.leaves);
+  const forest = buildForest(level, rand, quality.trees);
+  group.add(leaves, forest);
 
-  mergeStatic(group, [dockZone, marker, ...rotors]);
-  return { group, dockZone, dockMat, colliders, rotors, marker };
+  const flat = [ground, outerGround, leaves, dockZone, lines];
+  mergeStatic(group, [marker, forest, ...flat]);
+  mergeStatic(lines);
+  return { group, dockZone, dockMat, colliders, ground: flat, marker };
 }
 
 /**
@@ -215,8 +215,7 @@ function buildConcreteWallMesh(
   obstacle: Extract<Obstacle, { kind: "obb" }>,
   wallIdx: number,
   plainMat: THREE.Material,
-  grafAMat: THREE.Material,
-  grafBMat: THREE.Material,
+  graffiti: THREE.Material[],
   capMat: THREE.Material,
   steelMat: THREE.Material,
 ): THREE.Group {
@@ -239,25 +238,21 @@ function buildConcreteWallMesh(
   // Precast concrete wall segments (mix of weathered plain concrete and street-art graffiti panels)
   for (let i = 0; i < segCount; i++) {
     const pos = -totalLen * 0.5 + (i + 0.5) * segLen;
-    // Place graffiti naturally on select panels (including visible forward/side spans!)
-    const hash = (wallIdx * 7 + i * 3) % 5;
-    const faceMat = hash === 1 ? grafAMat : hash === 3 ? grafBMat : plainMat;
-
-    const mats = alongX
-      ? [capMat, capMat, capMat, capMat, faceMat, faceMat]
-      : [faceMat, faceMat, capMat, capMat, capMat, capMat];
-
-    const seg = meshBox(
-      alongX ? segLen : thick,
-      h,
-      alongX ? thick : segLen,
-      mats,
-      alongX ? pos : 0,
-      h * 0.5,
-      alongX ? 0 : pos,
-      true,
-    );
+    const seg = meshBox(alongX ? segLen : thick, h, alongX ? thick : segLen, plainMat, alongX ? pos : 0, h * 0.5, alongX ? 0 : pos);
     group.add(seg);
+    // Street art on some panels, on both sides of the wall.
+    const hash = (wallIdx * 7 + i * 3) % 5;
+    const art = hash === 1 ? graffiti[0] : hash === 3 ? graffiti[1] : null;
+    if (art && h > 1.5) {
+      for (const side of [-1, 1]) {
+        const sheet = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(segLen - 0.6, h * 2.6), h - 0.5), art);
+        const off = side * (thick * 0.5 + 0.012);
+        sheet.position.set(alongX ? pos : off, h * 0.5 + 0.1, alongX ? off : pos);
+        sheet.rotation.y = (alongX ? 0 : Math.PI / 2) + (side < 0 ? Math.PI : 0);
+        sheet.receiveShadow = true;
+        group.add(sheet);
+      }
+    }
   }
 
   // Precast concrete top coping cap + lower curb plinth
@@ -340,188 +335,27 @@ function buildConcreteWallMesh(
   return group;
 }
 
-/**
- * Adds lush Scandinavian pine/spruce forest, birch trees, rolling distant hills,
- * neighboring logistics roofs, and gently spinning distant wind turbines outside the yard!
- */
-function addSurroundingScenery(group: THREE.Group, level: LevelDef, rotors: THREE.Object3D[]): void {
-  const rand = seeded(level.id * 9973 + 101);
-  const { minX, maxX, minZ, maxZ } = level.bounds;
-  const cx = (minX + maxX) * 0.5;
-  const cz = (minZ + maxZ) * 0.5;
-
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.94 });
-  const birchBarkMat = new THREE.MeshStandardMaterial({ color: 0xdedbd4, roughness: 0.85 });
-  const pineMats = [
-    new THREE.MeshStandardMaterial({ color: 0x264831, roughness: 0.88 }),
-    new THREE.MeshStandardMaterial({ color: 0x2f5638, roughness: 0.88 }),
-    new THREE.MeshStandardMaterial({ color: 0x203e2c, roughness: 0.9 }),
-    new THREE.MeshStandardMaterial({ color: 0x3b633c, roughness: 0.86 }),
-  ];
-  const birchLeafMat = new THREE.MeshStandardMaterial({ color: 0x678a44, roughness: 0.84 });
-
-  const makeSpruce = (x: number, z: number, scale: number) => {
-    const tree = new THREE.Group();
-    tree.position.set(x, -0.08, z);
-
-    const trunkH = 3.0 * scale;
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.16 * scale, 0.28 * scale, trunkH, 7),
-      trunkMat,
-    );
-    trunk.position.y = trunkH * 0.5;
-    tree.add(trunk);
-
-    const foliageMat = pineMats[Math.floor(rand() * pineMats.length)];
-    // Natural layered Nordic spruce silhouette with soft irregular bough clusters
-    const tiers: Array<[number, number, number]> = [
-      [2.2 * scale, 3.3 * scale, 3.6 * scale],
-      [1.9 * scale, 3.0 * scale, 5.4 * scale],
-      [1.5 * scale, 2.8 * scale, 7.1 * scale],
-      [1.1 * scale, 2.4 * scale, 8.6 * scale],
-      [0.65 * scale, 1.9 * scale, 9.8 * scale],
-    ];
-    for (const [r, h, y] of tiers) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 11), foliageMat);
-      cone.position.set((rand() - 0.5) * 0.18 * scale, y, (rand() - 0.5) * 0.18 * scale);
-      cone.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI, (rand() - 0.5) * 0.06);
-      tree.add(cone);
-    }
-    group.add(tree);
-  };
-
-  const makeBirch = (x: number, z: number, scale: number) => {
-    const tree = new THREE.Group();
-    tree.position.set(x, -0.08, z);
-    const trunkH = 4.8 * scale;
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.10 * scale, 0.16 * scale, trunkH, 7),
-      birchBarkMat,
-    );
-    trunk.position.y = trunkH * 0.5;
-    tree.add(trunk);
-
-    for (const [ox, oy, oz, r] of [
-      [0, 5.8, 0, 1.85],
-      [0.95, 5.0, 0.55, 1.35],
-      [-0.85, 5.2, -0.45, 1.45],
-      [0.2, 6.9, -0.3, 1.2],
-    ] as const) {
-      const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(r * scale, 1), birchLeafMat);
-      crown.position.set(ox * scale, oy * scale, oz * scale);
-      tree.add(crown);
-    }
-    group.add(tree);
-  };
-
-  // Ring of lush Nordic forest encircling the yard outside all 4 perimeter walls
-  const margin = 8.5;
-  const ringCount = 92;
-  for (let i = 0; i < ringCount; i++) {
-    const angle = (i / ringCount) * Math.PI * 2 + (rand() - 0.5) * 0.05;
-    const distBand = rand() < 0.55 ? 4 + rand() * 14 : 18 + rand() * 34;
-    // Project point outside the rectangular yard bounds
-    const dirX = Math.cos(angle);
-    const dirZ = Math.sin(angle);
-    const halfX = (maxX - minX) * 0.5 + margin;
-    const halfZ = (maxZ - minZ) * 0.5 + margin;
-    const scaleToEdge = Math.min(
-      Math.abs(dirX) > 0.001 ? halfX / Math.abs(dirX) : 999,
-      Math.abs(dirZ) > 0.001 ? halfZ / Math.abs(dirZ) : 999,
-    );
-    const px = cx + dirX * (scaleToEdge + distBand);
-    const pz = cz + dirZ * (scaleToEdge + distBand);
-
-    // Keep clear of warehouse back footprint so trees don't poke through the warehouse roof
-    if (
-      (level.warehouse.side === "north" && pz > maxZ - 2 && pz < maxZ + 12 && Math.abs(px - cx) < 22) ||
-      (level.warehouse.side === "east" && px > maxX - 2 && px < maxX + 12 && Math.abs(pz - cz) < 22)
-    ) {
-      continue;
-    }
-
-    const scale = 0.85 + rand() * 0.72;
-    if (rand() < 0.22) makeBirch(px, pz, scale);
-    else makeSpruce(px, pz, scale);
+/** Yellow road paint worn through by tyres. */
+function wornPaintTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 1024;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas saknas");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, 64, 1024);
+  const rand = seeded(5);
+  ctx.globalCompositeOperation = "destination-out";
+  for (let i = 0; i < 1500; i++) {
+    const big = rand() < 0.06;
+    ctx.fillStyle = `rgba(0,0,0,${0.3 + rand() * 0.6})`;
+    ctx.fillRect(rand() * 64, rand() * 1024, big ? 14 : 2 + rand() * 4, big ? 20 + rand() * 30 : 2 + rand() * 9);
   }
-
-  // Soft distant rolling Nordic hills ringing the far horizon (guaranteed clear of all yard bounds!)
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x4b6450, roughness: 0.95, metalness: 0.0 });
-  const farHillMat = new THREE.MeshStandardMaterial({ color: 0x627c70, roughness: 0.96, metalness: 0.0 });
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2 + (rand() - 0.5) * 0.14;
-    const hillW = 24 + rand() * 20;
-    const r = 128 + hillW * 0.4 + rand() * 26;
-    const hillH = 8 + rand() * 13;
-    const hill = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      i % 2 === 0 ? hillMat : farHillMat,
-    );
-    hill.scale.set(hillW, hillH, hillW * (0.65 + rand() * 0.35));
-    hill.position.set(cx + Math.cos(a) * r, -0.5, cz + Math.sin(a) * r);
-    group.add(hill);
-  }
-
-  // Neighboring sunlit industrial estate buildings & silos in the distance
-  const neighborWall = new THREE.MeshStandardMaterial({ color: 0xc8c3ba, roughness: 0.78 });
-  const neighborRoof = new THREE.MeshStandardMaterial({ color: 0x384654, roughness: 0.65 });
-  const siloMat = new THREE.MeshStandardMaterial({ color: 0xd0d6dc, roughness: 0.42, metalness: 0.45 });
-
-  for (const [nx, nz, nw, nh, nd] of [
-    [cx - 64, cz - 48, 26, 9.5, 16],
-    [cx + 68, cz - 42, 22, 8.5, 18],
-    [cx - 58, cz + 44, 24, 10.5, 15],
-  ] as const) {
-    group.add(meshBox(nw, nh, nd, neighborWall, nx, nh * 0.5 - 0.1, nz, false));
-    group.add(meshBox(nw + 0.6, 0.5, nd + 0.6, neighborRoof, nx, nh + 0.1, nz, false));
-  }
-  // Distant stainless storage silos
-  for (const [sx, sz] of [[cx + 56, cz - 54], [cx + 63, cz - 54]] as const) {
-    const silo = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.8, 13.5, 16), siloMat);
-    silo.position.set(sx, 6.7, sz);
-    const dome = new THREE.Mesh(new THREE.ConeGeometry(2.9, 2.2, 16), siloMat);
-    dome.position.set(sx, 14.5, sz);
-    group.add(silo, dome);
-  }
-
-  // Two sleek Nordic white wind turbines in the far distance with gently spinning blades!
-  const turbineMat = new THREE.MeshStandardMaterial({ color: 0xf2f5f8, roughness: 0.35, metalness: 0.15 });
-  const redTipMat = new THREE.MeshStandardMaterial({ color: 0xd83428, roughness: 0.45 });
-  for (const [tx, tz, rotY] of [
-    [cx - 32, cz - 88, 0.25],
-    [cx + 46, cz - 96, 0.35],
-  ] as const) {
-    const turb = new THREE.Group();
-    turb.position.set(tx, -0.1, tz);
-    turb.rotation.y = rotY;
-
-    const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.45, 42, 12), turbineMat);
-    tower.position.y = 21;
-    turb.add(tower);
-
-    const nacelle = meshBox(2.2, 2.2, 5.2, turbineMat, 0, 42.2, 0.4, false);
-    turb.add(nacelle);
-
-    const rotor = new THREE.Group();
-    rotor.position.set(0, 42.2, 3.1);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.2, 12), turbineMat);
-    nose.rotation.x = Math.PI / 2;
-    nose.position.z = 0.8;
-    rotor.add(nose);
-
-    for (let b = 0; b < 3; b++) {
-      const bladeWrap = new THREE.Group();
-      bladeWrap.rotation.z = (b / 3) * Math.PI * 2;
-      const blade = meshBox(0.82, 17.5, 0.24, turbineMat, 0, 9.2, 0, false);
-      const tip = meshBox(0.55, 2.2, 0.25, redTipMat, 0, 17.4, 0, false);
-      bladeWrap.add(blade, tip);
-      rotor.add(bladeWrap);
-    }
-    rotor.rotation.z = rand() * Math.PI * 2;
-    turb.add(rotor);
-    rotors.push(rotor);
-    group.add(turb);
-  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 8;
+  return texture;
 }
 
 export function updateDockZone(build: YardBuild, status: DockStatus): void {
@@ -542,10 +376,28 @@ function addWarehouse(
   stripe: THREE.Material,
 ): void {
   const facade = warehouseFacade(level);
+  const door = surface(
+    new THREE.MeshStandardMaterial({ map: photo("sheet-color"), normalMap: photo("sheet-normal"), color: 0x59626a, roughness: 0.45, metalness: 0.3 }),
+    { BOX_UV: 1 / 3.1, GRIME: 1.8, GRIME_AMOUNT: 0.7 },
+  );
+  const frame = new THREE.MeshStandardMaterial({ color: 0xe9e4da, roughness: 0.6 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa2a8, roughness: 0.4, metalness: 0.7 });
+  const windowMat = new THREE.MeshStandardMaterial({ color: 0x40301c, emissive: 0xffa54a, emissiveIntensity: 0.9, roughness: 0.15 });
+  const warm = new THREE.MeshStandardMaterial({ color: 0xffe2b0, emissive: 0xffb45e, emissiveIntensity: 7 });
   const building = new THREE.Group();
   const width = Math.max(28, level.warehouse.bays * 6.2);
   building.add(meshBox(width, 9.2, level.warehouse.depth, warehouseMat, 0, 4.6, level.warehouse.depth * 0.5));
   building.add(meshBox(width + 0.4, 0.4, level.warehouse.depth + 0.4, darkMat, 0, 9.3, level.warehouse.depth * 0.5));
+  building.add(meshBox(width + 0.06, 0.9, 0.12, concrete, 0, 0.45, -0.03));
+  // White corners and a row of lit windows under the eaves.
+  for (const side of [-1, 1]) building.add(meshBox(0.28, 9.1, 0.28, frame, side * (width * 0.5 - 0.1), 4.55, 0.04));
+  for (let x = -width * 0.5 + 2.6; x < width * 0.5 - 2; x += 3.1) {
+    building.add(meshBox(1.7, 0.85, 0.1, frame, x, 7.7, 0, false));
+    building.add(meshBox(1.5, 0.66, 0.1, windowMat, x, 7.7, -0.03, false));
+  }
+  for (const x of [-width * 0.3, width * 0.12, width * 0.34]) {
+    building.add(meshBox(1.6, 1.1, 1.6, steel, x, 10, level.warehouse.depth * 0.5));
+  }
 
   const bayW = 4.6;
   const start = -((level.warehouse.bays - 1) * 6.0) / 2;
@@ -553,7 +405,13 @@ function addWarehouse(
     const bay = i + 1;
     const x = start + i * 6.0;
     const active = bay === level.warehouse.activeBay;
-    building.add(meshBox(bayW, 4.6, 0.3, darkMat, x, 2.4, 0.05));
+    building.add(meshBox(bayW, 4.6, 0.3, door, x, 2.4, 0.05));
+    for (const side of [-1, 1]) building.add(meshBox(0.16, 4.7, 0.36, darkMat, x + side * (bayW * 0.5 + 0.06), 2.4, 0.03));
+    building.add(meshBox(bayW + 0.28, 0.18, 0.36, darkMat, x, 4.76, 0.03));
+    // Lamp over the door
+    building.add(meshBox(0.5, 0.07, 0.55, darkMat, x, 6.32, -0.25));
+    building.add(meshBox(0.36, 0.05, 0.3, warm, x, 6.26, -0.32, false));
+    building.add(lampGlow(x, 4.6, -0.14, 5.2, 4.2));
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(1.3, 0.65),
       new THREE.MeshBasicMaterial({ map: baySignTexture(bay, active) }),
@@ -572,6 +430,34 @@ function addWarehouse(
   building.rotation.y = facade.rot;
   group.add(building);
 }
+
+/** Light from a lamp on the wall below it, painted as a soft warm patch: far cheaper than a real lamp. */
+function lampGlow(x: number, y: number, z: number, width: number, height: number): THREE.Mesh {
+  glowTexture ??= (() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas saknas");
+    const light = ctx.createRadialGradient(64, 18, 2, 64, 30, 78);
+    light.addColorStop(0, "rgba(255,180,96,0.9)");
+    light.addColorStop(0.35, "rgba(255,160,78,0.30)");
+    light.addColorStop(1, "rgba(255,140,60,0)");
+    ctx.fillStyle = light;
+    ctx.fillRect(0, 0, 128, 128);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.userData.shared = true;
+    return texture;
+  })();
+  const glow = new THREE.Mesh(
+    new THREE.PlaneGeometry(width, height),
+    new THREE.MeshBasicMaterial({ map: glowTexture, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  glow.position.set(x, y, z);
+  glow.rotation.y = Math.PI;
+  return glow;
+}
+let glowTexture: THREE.CanvasTexture | null = null;
 
 function addDockHardware(
   group: THREE.Group,
@@ -632,6 +518,7 @@ function obstacleMesh(
 
   if (obstacle.visual === "trailer") {
     const mesh = createParkedTrailerMesh(obstacle.color ?? 0x8b939c);
+    weather(mesh, [], 2.0, 0.75);
     mesh.position.set(obstacle.x, 0, obstacle.z);
     mesh.rotation.y = obstacle.heading;
     return mesh;
@@ -645,23 +532,25 @@ function obstacleMesh(
   const h = obstacle.height;
 
   if (obstacle.visual === "van") {
-    group.add(meshBox(w, h * 0.72, l, new THREE.MeshStandardMaterial({ color: obstacle.color ?? 0xd8d2c4, roughness: 0.55 }), 0, h * 0.42, 0));
-    group.add(meshBox(w * 0.92, h * 0.28, l * 0.38, new THREE.MeshStandardMaterial({ color: 0x7aa0b8, transparent: true, opacity: 0.45 }), 0, h * 0.72, l * 0.22));
+    group.add(buildVan(w, h, l, obstacle.color ?? 0xd8d2c4));
     return group;
   }
   if (obstacle.visual === "container") {
-    const hex = `#${(obstacle.color ?? 0x3d6b4f).toString(16).padStart(6, "0")}`;
-    group.add(
-      meshBox(
-        w,
-        h,
-        l,
-        new THREE.MeshStandardMaterial({ map: containerTexture(hex), roughness: 0.58, metalness: 0.25 }),
-        0,
-        h * 0.5,
-        0,
-      ),
+    const color = obstacle.color ?? 0x3d6b4f;
+    const steel = surface(
+      new THREE.MeshStandardMaterial({ color: new THREE.Color(color).multiplyScalar(0.62), roughness: 0.6, metalness: 0.15 }),
+      { GRIME: 1.5, GRIME_AMOUNT: 0.85 },
     );
+    group.add(meshBox(w - 0.08, h - 0.1, l - 0.08, containerMaterial(color), 0, h * 0.5, 0));
+    // Frame, corner castings and door gear
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        group.add(meshBox(0.14, h, 0.14, steel, sx * (w * 0.5 - 0.07), h * 0.5, sz * (l * 0.5 - 0.07)));
+      }
+      for (const y of [0.08, h - 0.07]) group.add(meshBox(0.12, 0.14, l, steel, sx * (w * 0.5 - 0.06), y, 0));
+    }
+    for (const sz of [-1, 1]) for (const y of [0.08, h - 0.07]) group.add(meshBox(w, 0.14, 0.12, steel, 0, y, sz * (l * 0.5 - 0.06)));
+    for (const x of [-0.75, -0.3, 0.3, 0.75]) group.add(meshBox(0.04, h - 0.3, 0.05, steel, x, h * 0.5, l * 0.5 + 0.01, false));
     return group;
   }
   if (obstacle.visual === "barrier") {
@@ -675,6 +564,86 @@ function obstacleMesh(
   }
   group.add(meshBox(w, h, l, darkMat, 0, h * 0.5, 0));
   return group;
+}
+
+/** A delivery van: a rounded side profile pulled out to the width of the car. */
+function buildVan(w: number, h: number, l: number, color: number): THREE.Group {
+  const van = new THREE.Group();
+  const half = l * 0.5;
+  const body = new THREE.Shape();
+  body.moveTo(-half + 0.05, 0.38);
+  body.lineTo(half - 0.1, 0.38);
+  body.quadraticCurveTo(half, 0.45, half, 0.8);
+  body.quadraticCurveTo(half - 0.02, 1.12, half - 0.3, 1.2);
+  body.lineTo(half - 0.85, 1.36);
+  body.lineTo(half - 1.62, h - 0.16);
+  body.quadraticCurveTo(half - 1.75, h, half - 2.1, h);
+  body.lineTo(-half + 0.28, h);
+  body.quadraticCurveTo(-half + 0.06, h - 0.03, -half + 0.03, h - 0.3);
+  body.closePath();
+  const bevel = 0.07;
+  const shell = new THREE.ExtrudeGeometry(body, {
+    depth: w - bevel * 2 - 0.1,
+    bevelThickness: bevel,
+    bevelSize: 0.05,
+    bevelSegments: 4,
+    curveSegments: 10,
+  });
+  shell.translate(0, 0, -(w - bevel * 2 - 0.1) / 2);
+  shell.rotateY(-Math.PI / 2);
+  const paint = surface(
+    new THREE.MeshPhysicalMaterial({ color, roughness: 0.42, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 }),
+    { GRIME: 1.2, GRIME_AMOUNT: 0.7 },
+  );
+  const hull = new THREE.Mesh(shell, paint);
+  hull.castShadow = hull.receiveShadow = true;
+  van.add(hull);
+
+  const glass = new THREE.MeshStandardMaterial({ color: 0x0c1114, roughness: 0.05, metalness: 0.5 });
+  const plastic = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.75 });
+  const rubber = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.95 });
+  const rim = new THREE.MeshStandardMaterial({ color: 0xb4bac0, roughness: 0.35, metalness: 0.8 });
+  // Windscreen, along the slope between bonnet and roof
+  const from = new THREE.Vector2(half - 0.9, 1.42);
+  const to = new THREE.Vector2(half - 1.56, h - 0.2);
+  const slope = to.clone().sub(from);
+  const screen = meshBox(w - 0.34, slope.length() - 0.06, 0.05, glass, 0, (from.y + to.y) / 2 + 0.03, (from.x + to.x) / 2 + 0.04, false);
+  screen.rotation.x = Math.atan2(slope.x, slope.y);
+  van.add(screen);
+  const sideWindow = new THREE.Shape();
+  sideWindow.moveTo(half - 1.15, 1.4);
+  sideWindow.lineTo(half - 1.66, h - 0.3);
+  sideWindow.lineTo(half - 2.35, h - 0.3);
+  sideWindow.lineTo(half - 2.35, 1.4);
+  const sx = w * 0.5 - 0.045;
+  for (const side of [-1, 1]) {
+    const pane = new THREE.Mesh(new THREE.ExtrudeGeometry(sideWindow, { depth: 0.02, bevelEnabled: false }), glass);
+    pane.geometry.rotateY(-Math.PI / 2);
+    pane.position.x = side > 0 ? sx + 0.02 : -sx;
+    van.add(pane);
+    van.add(meshBox(0.02, 1.3, 0.015, plastic, side * sx, 1.1, half - 2.42, false));
+    van.add(meshBox(0.03, 0.16, l - 1.9, plastic, side * sx, 0.62, -0.1, false));
+    van.add(meshBox(0.12, 0.26, 0.1, plastic, side * (w * 0.5 + 0.04), 1.5, half - 1.2));
+    van.add(meshBox(0.32, 0.17, 0.08, new THREE.MeshStandardMaterial({ color: 0xf3f0e6, roughness: 0.12, metalness: 0.4 }), side * (w * 0.5 - 0.3), 0.92, half + 0.02, false));
+    van.add(meshBox(0.14, 0.5, 0.06, new THREE.MeshStandardMaterial({ color: 0x8c1414, roughness: 0.25 }), side * (w * 0.5 - 0.16), 1.15, -half + 0.0, false));
+    for (const z of [half - 0.95, -half + 1.0]) {
+      const arch = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.06, 24), plastic);
+      arch.rotation.z = Math.PI / 2;
+      arch.position.set(side * (sx - 0.02), 0.4, z);
+      const tyre = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 28), rubber);
+      tyre.rotation.z = Math.PI / 2;
+      tyre.position.set(side * (sx - 0.08), 0.34, z);
+      tyre.castShadow = true;
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.21, 0.25, 20), rim);
+      disc.rotation.z = Math.PI / 2;
+      disc.position.copy(tyre.position);
+      van.add(arch, tyre, disc);
+    }
+  }
+  van.add(meshBox(w - 0.14, 0.24, 0.12, plastic, 0, 0.5, half));
+  van.add(meshBox(w - 0.14, 0.2, 0.12, plastic, 0, 0.5, -half + 0.02));
+  van.add(meshBox(0.9, 0.2, 0.05, plastic, 0, 0.9, half + 0.02, false));
+  return van;
 }
 
 function addLamps(group: THREE.Group, level: LevelDef, concrete: THREE.Material): void {

@@ -523,3 +523,31 @@ h1 { font-size: 48px; }
     max-height: 46vh;
   }
 }
+
+/* Loading */
+.loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font: 500 18px "IBM Plex Sans", sans-serif;
+  text-shadow: 0 1px 6px #000;
+  /* The first picture of the game, 48 pixels wide. */
+  background: #4a3424 url(data:image/webp;base64,UklGRvQBAABXRUJQVlA4IOgBAABQCgCdASowACsAPrVInkonJCKhtVVYAOAWiWMAqDhIvZScdZHMuYSablpgJtlrO1Y9HU2gxpCyyAmSLcLMvr26vgx7iMOJdHjI8b7C49VOvDAUAi0iWLXPkFrAAMxxYrYpuyL03r46dgjv9vYya9q/tZYK8feZQlnZxbNAJWqTd4Zwzcgnq+focod526nBQMTT2iMIVCVoJHB9ZeDsLd2SREhEXhFq76is0ecYi06fYhzVbjYoR6OXjzCa56zhId/u1oz3kGop02O5MoLDnqq/78KFiW9gEF9Paohdx55oXNII99zUosXhpbusPcS5R+Z0FlyHD/cQWEaiqRXnYWrHA9aVQd0yTlsaprk751xVcEB7o94Hz2XlGYpjCmDDhrNk8qWG6322SnAlCzsIPnhmDARNXSHqIBlcGlB6r6Aba1/HBTvPUhkTxI5Rd4L0FDQ6ft6wZAgCHTdvWB+DgVfvAAQw75/+nexQ/Wdn2VSALyOb4GpQx8tT3RehQPuCy2tJJk9C+abwQ2n1Kv5TKP8T6st+ZtBNFCxt/vm3jK/gq83bqM32sjQC/7paWoCeuut5GZjJJk9zMmoWXHEdkAcxJ7a63gfwc43vyyLYJEKnxp4YxcVjGzBdW1byj+xMJGyvdkRCTj8AAA==) center / cover;
+}
+.quality-row { display: flex; gap: 10px; align-items: center; margin-top: 12px; color: var(--muted); font-size: 14px; }
+.quality-row select {
+  flex: 1;
+  padding: 8px 10px;
+  color: inherit;
+  font: inherit;
+  background: #17212c;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+/* On a wide screen the menu stands beside the truck instead of in front of it. */
+@media (min-width: 901px) and (orientation: landscape) {
+  #app.menu .menu-screen { place-items: safe center end; padding-right: max(24px, 3vw); background: linear-gradient(90deg, transparent 40%, rgba(14,10,8,0.5)); }
+  .menu-card { width: min(430px, 42vw); background: rgba(18, 16, 15, 0.66); }
+}

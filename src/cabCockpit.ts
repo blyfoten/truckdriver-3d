@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { surface } from "./surfaces";
 
 /**
  * Close-up cockpit parts: instrument cluster and steering wheel.
@@ -768,7 +769,9 @@ export function applyCabReflections(cab: THREE.Object3D, texture: THREE.Texture,
     for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
       if (!(material instanceof THREE.MeshStandardMaterial)) continue;
       material.envMap = texture;
-      material.envMapIntensity = 0.8;
+      material.envMapIntensity = 1.1;
+      // The roof and doors keep most of the low sun out.
+      if (!material.defines?.INTERIOR) surface(material, { INTERIOR: 0.28 });
       material.envMapRotation = turn;
     }
   });

@@ -372,7 +372,7 @@ export class VrCockpit {
     const glass = new THREE.PlaneGeometry(MIRROR.width, MIRROR.height);
     const uv = glass.getAttribute("uv");
     for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i)); // A mirror swaps left and right.
-    group.add(new THREE.Mesh(glass, flatMaterial({ map: texture })));
+    group.add(new THREE.Mesh(glass, flatMaterial({ map: texture, toneMapped: true })));
     const casing = new THREE.Mesh(
       new THREE.BoxGeometry(MIRROR.width + 0.05, MIRROR.height + 0.05, 0.07),
       plastic,
